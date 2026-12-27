@@ -1,0 +1,831 @@
+package chain
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+)
+
+// ExplorerCSP enforces a strict self-contained Content Security Policy for the embedded explorer UI.
+const ExplorerCSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+// ServeExplorerHTML serves the embedded pure-Go read-only Web Block Explorer & Operator Dashboard.
+func ServeExplorerHTML(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeRPCError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", ExplorerCSP)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write([]byte(explorerHTML))
+}
+
+func (n *Node) registerExplorerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/explorer", ServeExplorerHTML)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeRPCError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		http.Redirect(w, r, "/explorer", http.StatusFound)
+	})
+}
+
+// NewExplorerProxyHandler returns a strictly read-only HTTP handler that serves the embedded
+// explorer UI at /explorer (and redirects / -> /explorer) while reverse-proxying read-only
+// GET/HEAD RPC queries to targetRPC. Mutating methods (POST/PUT/DELETE/PATCH) are rejected with 405.
+func NewExplorerProxyHandler(targetRPC string) (http.Handler, error) {
+	clean := strings.TrimSpace(targetRPC)
+	if clean == "" {
+		return nil, errors.New("target RPC URL is required")
+	}
+	parsed, err := url.Parse(clean)
+	if err != nil {
+		return nil, err
+	}
+	if (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Host) == "" {
+		return nil, errors.New("target RPC URL must be a valid http:// or https:// URL with a host")
+	}
+
+	proxy := httputil.NewSingleHostReverseProxy(parsed)
+	origDirector := proxy.Director
+	proxy.Director = func(req *http.Request) {
+		origDirector(req)
+		req.Host = parsed.Host
+	}
+	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, proxyErr error) {
+		writeRPCError(w, http.StatusBadGateway, "upstream rpc error: "+proxyErr.Error())
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/explorer", ServeExplorerHTML)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			writeRPCError(w, http.StatusMethodNotAllowed, "explorer proxy is strictly read-only")
+			return
+		}
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/explorer", http.StatusFound)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})
+	return mux, nil
+}
+
+const explorerHTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>0AI Assurance Chain Explorer</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --surface: #121826;
+    --surface-2: #192235;
+    --border: #25324a;
+    --text: #e6edf7;
+    --muted: #8b9bb4;
+    --accent: #38bdf8;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 16px 24px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 700;
+    font-size: 17px;
+    letter-spacing: 0.2px;
+  }
+  .brand-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 10px var(--accent);
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  button, input, select {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 13px;
+    font-family: inherit;
+  }
+  button { cursor: pointer; font-weight: 600; }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button.active { background: var(--accent); color: #06131f; border-color: var(--accent); }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    border: 1px solid var(--border);
+  }
+  .badge-green { background: rgba(34,197,94,0.15); color: var(--green); border-color: rgba(34,197,94,0.4); }
+  .badge-amber { background: rgba(245,158,11,0.15); color: var(--amber); border-color: rgba(245,158,11,0.4); }
+  .badge-red { background: rgba(239,68,68,0.15); color: var(--red); border-color: rgba(239,68,68,0.4); }
+  .badge-blue { background: rgba(56,189,248,0.15); color: var(--accent); border-color: rgba(56,189,248,0.4); }
+  main { max-width: 1400px; margin: 0 auto; padding: 20px 24px 48px; }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: var(--muted); }
+  .kpi-value { font-size: 20px; font-weight: 700; margin-top: 4px; word-break: break-all; }
+  .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 2px; font-family: var(--mono); }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 10px;
+    margin-bottom: 18px;
+  }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .card-title { font-size: 15px; font-weight: 700; margin: 0; }
+  .filter-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
+  tr:hover td { background: rgba(56,189,248,0.04); }
+  .mono { font-family: var(--mono); font-size: 12px; }
+  .empty { color: var(--muted); padding: 14px 4px; font-style: italic; }
+  .kv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 10px;
+  }
+  .kv-item { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; }
+  .kv-k { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+  .kv-v { font-family: var(--mono); font-size: 13px; margin-top: 3px; word-break: break-all; }
+  pre.metrics-box {
+    background: #070b12;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    max-height: 440px;
+    overflow: auto;
+    font-family: var(--mono);
+    font-size: 12px;
+    white-space: pre-wrap;
+    margin: 0;
+  }
+  .error-banner {
+    display: none;
+    background: rgba(239,68,68,0.12);
+    border: 1px solid rgba(239,68,68,0.4);
+    color: var(--red);
+    padding: 10px 14px;
+    border-radius: 8px;
+    margin-bottom: 14px;
+  }
+  .copy-btn {
+    padding: 2px 7px;
+    font-size: 11px;
+    margin-left: 6px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="brand-dot"></span>
+    <span>0AI Assurance Chain Explorer</span>
+    <span id="hdr-chain-id" class="badge badge-blue">loading...</span>
+    <span id="hdr-status" class="badge badge-green">ACTIVE</span>
+  </div>
+  <div class="controls">
+    <span id="verify-badge" class="badge">Unverified</span>
+    <button id="btn-verify" type="button">Verify Chain</button>
+    <button id="btn-auto" type="button" class="active">Auto-Refresh: ON (3s)</button>
+    <button id="btn-refresh" type="button">Refresh</button>
+  </div>
+</header>
+
+<main>
+  <div id="err-banner" class="error-banner"></div>
+
+  <section class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">Chain ID</div>
+      <div id="kpi-chain" class="kpi-value mono">-</div>
+      <div id="kpi-denom" class="kpi-sub">-</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Block Height</div>
+      <div id="kpi-height" class="kpi-value">-</div>
+      <div id="kpi-mempool" class="kpi-sub">Mempool: 0</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Peers Connected</div>
+      <div id="kpi-peers" class="kpi-value">-</div>
+      <div id="kpi-validators" class="kpi-sub">Validators: 0</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Voting Power (Quorum / Total)</div>
+      <div id="kpi-power" class="kpi-value">-</div>
+      <div id="kpi-proposer" class="kpi-sub">Next: -</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Treasury Balance</div>
+      <div id="kpi-treasury" class="kpi-value">-</div>
+      <div id="kpi-accounts" class="kpi-sub">Accounts: 0</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Chain Status</div>
+      <div id="kpi-paused" class="kpi-value">-</div>
+      <div id="kpi-updated" class="kpi-sub">Updated: -</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">State Root</div>
+      <div class="kpi-value mono">
+        <span id="kpi-root">-</span>
+        <button id="btn-copy-root" type="button" class="copy-btn">Copy</button>
+      </div>
+      <div id="kpi-blockhash" class="kpi-sub">Block: -</div>
+    </div>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    <button type="button" class="tab-btn active" data-tab="blocks">Blocks &amp; Transactions</button>
+    <button type="button" class="tab-btn" data-tab="validators">Validators &amp; Consensus</button>
+    <button type="button" class="tab-btn" data-tab="governance">Governance &amp; Signers</button>
+    <button type="button" class="tab-btn" data-tab="registry">Service Registry &amp; Attestations</button>
+    <button type="button" class="tab-btn" data-tab="snapshots">Snapshots &amp; Metrics</button>
+  </nav>
+
+  <section id="tab-blocks" class="tab-panel active">
+    <div class="card">
+      <div class="card-head">
+        <h2 class="card-title">Recent Blocks</h2>
+        <span id="blocks-count" class="mono"></span>
+      </div>
+      <div class="table-wrap"><table id="tbl-blocks"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2 class="card-title">Live Transactions (/indexer/txs)</h2>
+        <div class="filter-bar">
+          <input id="tx-filter-addr" type="text" placeholder="Filter by address">
+          <input id="tx-filter-type" type="text" placeholder="Filter by tx type">
+          <button id="btn-tx-filter" type="button">Filter</button>
+          <button id="btn-tx-clear" type="button">Clear</button>
+        </div>
+      </div>
+      <div class="table-wrap"><table id="tbl-txs"></table></div>
+    </div>
+  </section>
+
+  <section id="tab-validators" class="tab-panel">
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Consensus Summary</h2></div>
+      <div id="consensus-kv" class="kv-grid"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Validators</h2></div>
+      <div class="table-wrap"><table id="tbl-validators"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">P2P Peers (/p2p/peers)</h2></div>
+      <div class="table-wrap"><table id="tbl-peers"></table></div>
+    </div>
+  </section>
+
+  <section id="tab-governance" class="tab-panel">
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">On-Chain Checkpoint Signers (/gov/signers)</h2></div>
+      <div id="signers-kv" class="kv-grid"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Governance Proposals (/gov/proposals)</h2></div>
+      <div class="table-wrap"><table id="tbl-proposals"></table></div>
+    </div>
+  </section>
+
+  <section id="tab-registry" class="tab-panel">
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Registered Services (/registry/services)</h2></div>
+      <div class="table-wrap"><table id="tbl-services"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Service Releases &amp; Release-Gating (/registry/releases)</h2></div>
+      <div class="table-wrap"><table id="tbl-releases"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Assurance Attestations (/attestations)</h2></div>
+      <div class="table-wrap"><table id="tbl-attestations"></table></div>
+    </div>
+  </section>
+
+  <section id="tab-snapshots" class="tab-panel">
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Verifiable State Snapshots (/snapshots)</h2></div>
+      <div class="table-wrap"><table id="tbl-snapshots"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2 class="card-title">Prometheus Metrics (/metrics)</h2>
+        <input id="metrics-filter" type="text" placeholder="Filter metric lines...">
+      </div>
+      <pre id="metrics-pre" class="metrics-box">Loading metrics...</pre>
+    </div>
+  </section>
+</main>
+
+<script>
+(function() {
+  "use strict";
+
+  var state = {
+    autoRefresh: true,
+    timer: null,
+    fullStateRoot: "",
+    rawMetrics: "",
+    txAddr: "",
+    txType: ""
+  };
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function shortHash(s, n) {
+    if (!s) return "-";
+    var k = n || 14;
+    if (s.length <= k) return s;
+    return s.slice(0, k) + "...";
+  }
+
+  function fmtNum(v) {
+    if (v === undefined || v === null) return "0";
+    var num = Number(v);
+    if (!Number.isFinite(num)) return String(v);
+    return num.toLocaleString();
+  }
+
+  function makeBadge(text, variant) {
+    var cls = "badge";
+    if (variant) cls += " badge-" + variant;
+    return el("span", cls, text);
+  }
+
+  function statusVariant(s) {
+    var v = String(s || "").toLowerCase();
+    if (v === "active" || v === "passed" || v === "pass" || v === "finalized" || v === "activated" || v === "true") return "green";
+    if (v === "paused" || v === "pending" || v === "voting" || v === "proposed" || v === "appealed") return "amber";
+    if (v === "rejected" || v === "failed" || v === "fail" || v === "retired" || v === "revoked" || v === "false") return "red";
+    return "blue";
+  }
+
+  function renderTable(tableId, columns, rows, emptyText) {
+    var tbl = document.getElementById(tableId);
+    clearNode(tbl);
+    var thead = el("thead");
+    var hr = el("tr");
+    columns.forEach(function(c) { hr.appendChild(el("th", "", c)); });
+    thead.appendChild(hr);
+    tbl.appendChild(thead);
+
+    var tbody = el("tbody");
+    if (!rows || rows.length === 0) {
+      var er = el("tr");
+      var td = el("td", "empty", emptyText || "No records");
+      td.colSpan = columns.length;
+      er.appendChild(td);
+      tbody.appendChild(er);
+    } else {
+      rows.forEach(function(row) {
+        var tr = el("tr");
+        row.forEach(function(cell) {
+          var td = el("td");
+          if (cell instanceof Node) {
+            td.appendChild(cell);
+          } else if (cell && typeof cell === "object" && cell.mono) {
+            td.className = "mono";
+            td.textContent = String(cell.text || "-");
+            if (cell.title) td.title = String(cell.title);
+          } else {
+            td.textContent = (cell === undefined || cell === null || cell === "") ? "-" : String(cell);
+          }
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+    }
+    tbl.appendChild(tbody);
+  }
+
+  function renderKV(containerId, items) {
+    var box = document.getElementById(containerId);
+    clearNode(box);
+    items.forEach(function(pair) {
+      var item = el("div", "kv-item");
+      item.appendChild(el("div", "kv-k", pair[0]));
+      item.appendChild(el("div", "kv-v", pair[1]));
+      box.appendChild(item);
+    });
+  }
+
+  async function fetchJSON(url) {
+    var res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error(url + " -> HTTP " + res.status);
+    return res.json();
+  }
+
+  async function fetchText(url) {
+    var res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error(url + " -> HTTP " + res.status);
+    return res.text();
+  }
+
+  function renderMetrics() {
+    var pre = document.getElementById("metrics-pre");
+    var q = (document.getElementById("metrics-filter").value || "").trim().toLowerCase();
+    if (!q) {
+      pre.textContent = state.rawMetrics || "(no metrics)";
+      return;
+    }
+    var lines = (state.rawMetrics || "").split("
+").filter(function(l) {
+      return l.toLowerCase().indexOf(q) !== -1;
+    });
+    pre.textContent = lines.length ? lines.join("
+") : "(no matching metrics)";
+  }
+
+  async function refreshAll() {
+    var banner = document.getElementById("err-banner");
+    try {
+      var txQuery = "/indexer/txs?limit=50";
+      if (state.txAddr) txQuery += "&address=" + encodeURIComponent(state.txAddr);
+      if (state.txType) txQuery += "&type=" + encodeURIComponent(state.txType);
+
+      var results = await Promise.all([
+        fetchJSON("/status"),
+        fetchJSON("/params"),
+        fetchJSON("/consensus"),
+        fetchJSON("/blocks?limit=25"),
+        fetchJSON(txQuery),
+        fetchJSON("/validators"),
+        fetchJSON("/p2p/peers"),
+        fetchJSON("/gov/proposals"),
+        fetchJSON("/gov/signers"),
+        fetchJSON("/registry/services"),
+        fetchJSON("/registry/releases"),
+        fetchJSON("/attestations"),
+        fetchJSON("/snapshots"),
+        fetchText("/metrics")
+      ]);
+
+      var st = results[0] || {};
+      var params = results[1] || {};
+      var cons = results[2] || {};
+      var blocksResp = results[3] || {};
+      var txsResp = results[4] || {};
+      var valsResp = results[5] || {};
+      var peersResp = results[6] || {};
+      var propsResp = results[7] || {};
+      var signersResp = results[8] || {};
+      var svcsResp = results[9] || {};
+      var relsResp = results[10] || {};
+      var attsResp = results[11] || {};
+      var snapsResp = results[12] || {};
+      state.rawMetrics = results[13] || "";
+
+      banner.style.display = "none";
+      banner.textContent = "";
+
+      var paused = Boolean(params.paused);
+      var denom = st.base_denom || params.base_denom || "u0aig";
+
+      document.getElementById("hdr-chain-id").textContent = st.chain_id || "-";
+      var hdrStatus = document.getElementById("hdr-status");
+      hdrStatus.textContent = paused ? "PAUSED" : "ACTIVE";
+      hdrStatus.className = "badge " + (paused ? "badge-amber" : "badge-green");
+
+      document.getElementById("kpi-chain").textContent = st.chain_id || "-";
+      document.getElementById("kpi-denom").textContent = "Denom: " + denom;
+      document.getElementById("kpi-height").textContent = fmtNum(st.height);
+      document.getElementById("kpi-mempool").textContent = "Mempool: " + fmtNum(st.mempool_size);
+      document.getElementById("kpi-peers").textContent = fmtNum(st.peer_count);
+      document.getElementById("kpi-validators").textContent = "Validators: " + fmtNum(st.validator_count);
+      document.getElementById("kpi-power").textContent = fmtNum(st.quorum_voting_power) + " / " + fmtNum(st.total_voting_power);
+      document.getElementById("kpi-proposer").textContent = "Next: " + shortHash(cons.next_proposer_id || st.next_proposer, 18);
+      document.getElementById("kpi-treasury").textContent = fmtNum(params.treasury_balance) + " " + denom;
+      document.getElementById("kpi-accounts").textContent = "Accounts: " + fmtNum(st.account_count);
+      document.getElementById("kpi-paused").textContent = paused ? "PAUSED" : "ACTIVE";
+      document.getElementById("kpi-updated").textContent = "Updated: " + new Date().toLocaleTimeString();
+
+      state.fullStateRoot = st.state_root || "";
+      var rootEl = document.getElementById("kpi-root");
+      rootEl.textContent = shortHash(state.fullStateRoot, 14);
+      rootEl.title = state.fullStateRoot;
+      document.getElementById("kpi-blockhash").textContent = "Block: " + shortHash(st.last_block_hash, 14);
+
+      // Blocks table (newest first)
+      var blocks = (blocksResp.blocks || []).slice().reverse();
+      document.getElementById("blocks-count").textContent = "Showing " + blocks.length + " of " + fmtNum(blocksResp.total);
+      renderTable("tbl-blocks", ["Height", "Block Hash", "Proposer", "Txs", "BFT Commit", "Timestamp"], blocks.map(function(b) {
+        var hdr = b.header || {};
+        var commitTxt = b.commit ? ((b.commit.votes ? b.commit.votes.length : 0) + " votes (r" + (b.commit.round || 0) + ")") : "genesis/single";
+        return [
+          fmtNum(hdr.height),
+          { mono: true, text: shortHash(b.hash, 16), title: b.hash },
+          { mono: true, text: shortHash(hdr.proposer, 16), title: hdr.proposer },
+          fmtNum((b.transactions || []).length),
+          commitTxt,
+          { mono: true, text: hdr.timestamp || "-" }
+        ];
+      }), "No blocks yet");
+
+      // Indexed Txs table
+      var txs = txsResp.transactions || txsResp.txs || [];
+      renderTable("tbl-txs", ["Height", "Tx Hash", "Type", "From", "Fee", "Timestamp"], txs.map(function(t) {
+        return [
+          fmtNum(t.height),
+          { mono: true, text: shortHash(t.tx_hash, 16), title: t.tx_hash },
+          makeBadge(t.type || "-", "blue"),
+          { mono: true, text: shortHash(t.from, 16), title: t.from },
+          fmtNum(t.fee) + " " + denom,
+          { mono: true, text: t.timestamp || "-" }
+        ];
+      }), "No matching transactions");
+
+      // Consensus & Validators
+      renderKV("consensus-kv", [
+        ["Next Proposer ID", cons.next_proposer_id || "-"],
+        ["Next Proposer Address", cons.next_proposer || "-"],
+        ["Round", String(cons.round || 0)],
+        ["Total Voting Power", fmtNum(cons.total_voting_power)],
+        ["Quorum Voting Power", fmtNum(cons.quorum_voting_power)],
+        ["Proposal Bond", fmtNum(params.proposal_bond) + " " + denom]
+      ]);
+
+      var vals = valsResp.validators || [];
+      var totalPower = Number(cons.total_voting_power || 0);
+      renderTable("tbl-validators", ["ID", "Moniker", "Address", "Voting Power", "Share", "Self Bond", "Status"], vals.map(function(v) {
+        var share = totalPower > 0 ? ((Number(v.voting_power || 0) / totalPower) * 100).toFixed(2) + "%" : "0.00%";
+        return [
+          { mono: true, text: v.id || "-" },
+          v.moniker || "-",
+          { mono: true, text: shortHash(v.address, 16), title: v.address },
+          fmtNum(v.voting_power),
+          share,
+          fmtNum(v.self_bond) + " " + denom,
+          makeBadge(v.active ? "ACTIVE" : "INACTIVE", v.active ? "green" : "red")
+        ];
+      }), "No validators registered");
+
+      var peers = peersResp.peers || [];
+      renderTable("tbl-peers", ["Node ID", "Address", "P2P URL", "Height", "Chain ID"], peers.map(function(p) {
+        return [
+          { mono: true, text: shortHash(p.node_id, 16), title: p.node_id },
+          { mono: true, text: shortHash(p.address, 16), title: p.address },
+          { mono: true, text: p.p2p_url || "-" },
+          fmtNum(p.height),
+          p.chain_id || "-"
+        ];
+      }), "No connected P2P peers");
+
+      // Governance & Signers
+      renderKV("signers-kv", [
+        ["Signer Epoch", fmtNum(signersResp.signer_epoch)],
+        ["Policy Digest", signersResp.signer_policy_digest || "-"],
+        ["Active Signers", (signersResp.active_signers || []).join(", ") || "(none)"],
+        ["Rotations Recorded", fmtNum((signersResp.rotations || []).length)]
+      ]);
+
+      var props = propsResp.proposals || [];
+      renderTable("tbl-proposals", ["ID", "Title", "Action", "Status", "Tally (Y / N / V / A)", "Executed Height"], props.map(function(p) {
+        var t = p.tally || {};
+        var actionType = (p.action && p.action.type) ? p.action.type : (p.category || "text");
+        var tallyStr = fmtNum(t.yes) + " / " + fmtNum(t.no) + " / " + fmtNum(t.veto) + " / " + fmtNum(t.abstain);
+        return [
+          "#" + fmtNum(p.id),
+          p.title || "-",
+          makeBadge(actionType, "blue"),
+          makeBadge(p.status || "-", statusVariant(p.status)),
+          { mono: true, text: tallyStr },
+          p.executed ? fmtNum(p.executed_height) : "-"
+        ];
+      }), "No governance proposals");
+
+      // Registry & Attestations
+      var svcs = svcsResp.services || [];
+      renderTable("tbl-services", ["Service ID", "Name", "Owner", "Status", "Created Height"], svcs.map(function(s) {
+        return [
+          { mono: true, text: s.service_id || "-" },
+          s.name || "-",
+          { mono: true, text: shortHash(s.owner, 16), title: s.owner },
+          makeBadge(s.status || "-", statusVariant(s.status)),
+          fmtNum(s.created_height)
+        ];
+      }), "No registered services");
+
+      var rels = relsResp.releases || [];
+      renderTable("tbl-releases", ["Service ID", "Version", "Artifact Digest", "Status", "Attestation", "Activated Height"], rels.map(function(r) {
+        return [
+          { mono: true, text: r.service_id || "-" },
+          { mono: true, text: r.version || "-" },
+          { mono: true, text: shortHash(r.artifact_digest, 18), title: r.artifact_digest },
+          makeBadge(r.status || "-", statusVariant(r.status)),
+          { mono: true, text: r.attestation_id || "-" },
+          r.activated_height ? fmtNum(r.activated_height) : "-"
+        ];
+      }), "No service releases");
+
+      var atts = attsResp.attestations || [];
+      renderTable("tbl-attestations", ["ID", "Service / Version", "Auditor", "Verdict", "Status", "Bond", "Appeal Deadline"], atts.map(function(a) {
+        return [
+          { mono: true, text: a.id || "-" },
+          { mono: true, text: (a.service_id || "-") + "@" + (a.release_version || "-") },
+          { mono: true, text: shortHash(a.auditor, 16), title: a.auditor },
+          makeBadge(a.verdict || "-", statusVariant(a.verdict)),
+          makeBadge(a.status || "-", statusVariant(a.status)),
+          fmtNum(a.bond) + " " + denom,
+          fmtNum(a.appeal_deadline_height)
+        ];
+      }), "No assurance attestations");
+
+      // Snapshots & Metrics
+      var snaps = snapsResp.snapshots || [];
+      renderTable("tbl-snapshots", ["Height", "Block Hash", "State Root", "Snapshot Hash", "Signer", "Timestamp"], snaps.map(function(s) {
+        return [
+          fmtNum(s.height),
+          { mono: true, text: shortHash(s.block_hash, 14), title: s.block_hash },
+          { mono: true, text: shortHash(s.state_root, 14), title: s.state_root },
+          { mono: true, text: shortHash(s.snapshot_hash, 14), title: s.snapshot_hash },
+          { mono: true, text: shortHash(s.signer_address, 14), title: s.signer_address },
+          { mono: true, text: s.timestamp || "-" }
+        ];
+      }), "No state snapshots persisted yet");
+
+      renderMetrics();
+    } catch (err) {
+      banner.style.display = "block";
+      banner.textContent = "RPC refresh error: " + (err && err.message ? err.message : String(err));
+    }
+  }
+
+  async function runVerify() {
+    var badge = document.getElementById("verify-badge");
+    badge.className = "badge badge-blue";
+    badge.textContent = "Verifying...";
+    try {
+      var rep = await fetchJSON("/verify");
+      if (rep && rep.valid) {
+        badge.className = "badge badge-green";
+        badge.textContent = "VERIFIED (" + fmtNum(rep.blocks_verified) + " blks)";
+      } else {
+        badge.className = "badge badge-red";
+        badge.textContent = "INVALID";
+      }
+    } catch (err) {
+      badge.className = "badge badge-red";
+      badge.textContent = "VERIFY ERR";
+    }
+  }
+
+  // Tab switching
+  document.querySelectorAll(".tab-btn").forEach(function(btn) {
+    btn.addEventListener("click", function() {
+      var target = btn.getAttribute("data-tab");
+      document.querySelectorAll(".tab-btn").forEach(function(b) { b.classList.remove("active"); });
+      document.querySelectorAll(".tab-panel").forEach(function(p) { p.classList.remove("active"); });
+      btn.classList.add("active");
+      var panel = document.getElementById("tab-" + target);
+      if (panel) panel.classList.add("active");
+    });
+  });
+
+  document.getElementById("btn-refresh").addEventListener("click", refreshAll);
+  document.getElementById("btn-verify").addEventListener("click", runVerify);
+
+  document.getElementById("btn-auto").addEventListener("click", function(e) {
+    state.autoRefresh = !state.autoRefresh;
+    e.target.textContent = state.autoRefresh ? "Auto-Refresh: ON (3s)" : "Auto-Refresh: OFF";
+    e.target.classList.toggle("active", state.autoRefresh);
+  });
+
+  document.getElementById("btn-copy-root").addEventListener("click", function(e) {
+    if (!state.fullStateRoot || !navigator.clipboard) return;
+    navigator.clipboard.writeText(state.fullStateRoot).then(function() {
+      e.target.textContent = "Copied";
+      setTimeout(function() { e.target.textContent = "Copy"; }, 1200);
+    }).catch(function() {});
+  });
+
+  document.getElementById("btn-tx-filter").addEventListener("click", function() {
+    state.txAddr = (document.getElementById("tx-filter-addr").value || "").trim();
+    state.txType = (document.getElementById("tx-filter-type").value || "").trim();
+    refreshAll();
+  });
+
+  document.getElementById("btn-tx-clear").addEventListener("click", function() {
+    document.getElementById("tx-filter-addr").value = "";
+    document.getElementById("tx-filter-type").value = "";
+    state.txAddr = "";
+    state.txType = "";
+    refreshAll();
+  });
+
+  document.getElementById("metrics-filter").addEventListener("input", renderMetrics);
+
+  refreshAll();
+  state.timer = setInterval(function() {
+    if (state.autoRefresh) refreshAll();
+  }, 3000);
+})();
+</script>
+</body>
+</html>
+`

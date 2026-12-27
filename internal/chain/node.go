@@ -427,6 +427,7 @@ func (n *Node) HTTPHandler() http.Handler {
 	mux := http.NewServeMux()
 	n.registerP2PRoutes(mux)
 	n.registerIndexerRoutes(mux)
+	n.registerExplorerRoutes(mux)
 	mux.HandleFunc("/metrics", n.handleMetrics)
 
 	mux.HandleFunc("/genesis", func(w http.ResponseWriter, r *http.Request) {

@@ -765,3 +765,56 @@ func runNodeSnapshot(args []string) error {
 		return errors.New("usage: 0aid node snapshot <create|verify|restore> [flags]")
 	}
 }
+
+func runExplorer(args []string) error {
+	fs := flag.NewFlagSet("explorer", flag.ContinueOnError)
+	rpcURL := fs.String("rpc", "http://127.0.0.1:26657", "target 0aid node RPC URL")
+	listenAddr := fs.String("listen", "127.0.0.1:8080", "local HTTP address for the standalone explorer UI")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	handler, err := chain.NewExplorerProxyHandler(*rpcURL)
+	if err != nil {
+		return err
+	}
+
+	ln, err := net.Listen("tcp", *listenAddr)
+	if err != nil {
+		return fmt.Errorf("listen explorer %s: %w", *listenAddr, err)
+	}
+
+	srv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	_ = printJSON(map[string]any{
+		"status":       "listening",
+		"explorer_url": "http://" + ln.Addr().String() + "/explorer",
+		"target_rpc":   strings.TrimRight(strings.TrimSpace(*rpcURL), "/"),
+	})
+
+	errCh := make(chan error, 1)
+	go func() {
+		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			errCh <- serveErr
+		}
+		close(errCh)
+	}()
+
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return srv.Shutdown(shutdownCtx)
+	case serveErr := <-errCh:
+		return serveErr
+	}
+}
