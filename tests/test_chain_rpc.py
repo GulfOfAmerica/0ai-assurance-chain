@@ -14,7 +14,7 @@ from assurancectl.chain_rpc import ChainRPCClient, ChainRPCError, main
 
 
 class _MockZeroAIDHandler(BaseHTTPRequestHandler):
-    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+    def log_message(self, format: str, *args: object) -> None:
         return
 
     def _send(self, code: int, payload: dict) -> None:
@@ -25,7 +25,7 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
         routes = {

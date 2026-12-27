@@ -9,7 +9,6 @@ from scripts.check_launch_control_sample_addresses import (
     validate_csv_not_using_test_data,
 )
 
-
 TEMPLATES = Path("docs/launch-control/templates")
 
 

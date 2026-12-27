@@ -7,7 +7,6 @@ from pathlib import Path
 
 from scripts.validate_peachtree_recursive_learning import main, validate_record
 
-
 FIXTURE_DIR = Path("tests/fixtures/peachtree-recursive-learning")
 INVALID_DIR = FIXTURE_DIR / "invalid"
 
