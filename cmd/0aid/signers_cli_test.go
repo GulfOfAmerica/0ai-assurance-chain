@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-const repoRoot = "../.."
+const signersRepoRoot = "../.."
 
-func captureStdout(t *testing.T, fn func() error) (string, error) {
+func captureSignersStdout(t *testing.T, fn func() error) (string, error) {
 	t.Helper()
 	reader, writer, err := os.Pipe()
 	if err != nil {
@@ -33,7 +33,7 @@ func captureStdout(t *testing.T, fn func() error) (string, error) {
 
 func runCLI(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	return captureStdout(t, func() error { return run(args) })
+	return captureSignersStdout(t, func() error { return run(args) })
 }
 
 func mustRunCLI(t *testing.T, args ...string) string {
@@ -80,7 +80,7 @@ func decodeJSONMap(t *testing.T, text string) map[string]any {
 
 func TestSignersCLIEndToEndRotationWorkflow(t *testing.T) {
 	dir := t.TempDir()
-	root := repoRoot
+	root := signersRepoRoot
 
 	receiptPath := filepath.Join(dir, "receipt.json")
 	mustRunCLI(t, "signer-rotation-receipt",
@@ -266,7 +266,7 @@ func writeVerifyReport(t *testing.T, dir string, contents string) string {
 
 func TestSignersCLIRejectsForgedVerificationSignature(t *testing.T) {
 	dir := t.TempDir()
-	root := repoRoot
+	root := signersRepoRoot
 
 	receiptPath := filepath.Join(dir, "receipt.json")
 	mustRunCLI(t, "signer-rotation-receipt",
@@ -326,10 +326,10 @@ func TestSignersCLIUsageAndErrorPaths(t *testing.T) {
 	}{
 		{"no args", nil, "usage: 0aid"},
 		{"unknown", []string{"not-a-command"}, "usage: 0aid"},
-		{"receipt missing outgoing", []string{"signer-rotation-receipt", "--root", repoRoot}, "requires --outgoing-signer-id"},
-		{"receipt missing incoming", []string{"signer-rotation-receipt", "--root", repoRoot, "--outgoing-signer-id", "governance-chair-bot"}, "requires --incoming-signer-id"},
-		{"receipt missing key", []string{"signer-rotation-receipt", "--root", repoRoot, "--outgoing-signer-id", "governance-chair-bot", "--incoming-signer-id", "governance-chair-bot-v2"}, "requires --incoming-key-id"},
-		{"receipt missing effective", []string{"signer-rotation-receipt", "--root", repoRoot, "--outgoing-signer-id", "governance-chair-bot", "--incoming-signer-id", "governance-chair-bot-v2", "--incoming-key-id", "governance-chair-dev-v2"}, "requires --effective-at"},
+		{"receipt missing outgoing", []string{"signer-rotation-receipt", "--root", signersRepoRoot}, "requires --outgoing-signer-id"},
+		{"receipt missing incoming", []string{"signer-rotation-receipt", "--root", signersRepoRoot, "--outgoing-signer-id", "governance-chair-bot"}, "requires --incoming-signer-id"},
+		{"receipt missing key", []string{"signer-rotation-receipt", "--root", signersRepoRoot, "--outgoing-signer-id", "governance-chair-bot", "--incoming-signer-id", "governance-chair-bot-v2"}, "requires --incoming-key-id"},
+		{"receipt missing effective", []string{"signer-rotation-receipt", "--root", signersRepoRoot, "--outgoing-signer-id", "governance-chair-bot", "--incoming-signer-id", "governance-chair-bot-v2", "--incoming-key-id", "governance-chair-dev-v2"}, "requires --effective-at"},
 		{"approve missing receipt", []string{"signer-rotation-approve"}, "requires --receipt"},
 		{"approve missing role", []string{"signer-rotation-approve", "--receipt", missing}, "requires --role"},
 		{"approve missing signer", []string{"signer-rotation-approve", "--receipt", missing, "--role", "governance-ops"}, "requires --signer-id"},
@@ -363,7 +363,7 @@ func TestSignersCLIUsageAndErrorPaths(t *testing.T) {
 }
 
 func TestSignersCLIManifestAndStdoutReceipt(t *testing.T) {
-	output, err := runCLI(t, "signer-manifest", "--root", repoRoot)
+	output, err := runCLI(t, "signer-manifest", "--root", signersRepoRoot)
 	if err != nil {
 		t.Fatalf("signer-manifest failed: %v", err)
 	}
@@ -373,7 +373,7 @@ func TestSignersCLIManifestAndStdoutReceipt(t *testing.T) {
 	}
 
 	output, err = runCLI(t, "signer-rotation-receipt",
-		"--root", repoRoot,
+		"--root", signersRepoRoot,
 		"--outgoing-signer-id", "governance-chair-bot",
 		"--incoming-signer-id", "governance-chair-bot-v2",
 		"--incoming-key-id", "governance-chair-dev-v2",
