@@ -1,6 +1,6 @@
 # 0AI Assurance Network
 
-[![CI](https://github.com/0ai-Cyberviser/0ai-assurance-network/actions/workflows/ci.yml/badge.svg)](https://github.com/0ai-Cyberviser/0ai-assurance-network/actions/workflows/ci.yml)
+[![CI](https://github.com/GulfOfAmerica/0ai-assurance-chain/actions/workflows/ci.yml/badge.svg)](https://github.com/GulfOfAmerica/0ai-assurance-chain/actions/workflows/ci.yml) [![Lint and Python matrix](https://github.com/GulfOfAmerica/0ai-assurance-chain/actions/workflows/lint.yml/badge.svg)](https://github.com/GulfOfAmerica/0ai-assurance-chain/actions/workflows/lint.yml) [![Coverage](https://github.com/GulfOfAmerica/0ai-assurance-chain/actions/workflows/coverage.yml/badge.svg)](https://github.com/GulfOfAmerica/0ai-assurance-chain/actions/workflows/coverage.yml) [![Release](https://github.com/GulfOfAmerica/0ai-assurance-chain/actions/workflows/release.yml/badge.svg)](https://github.com/GulfOfAmerica/0ai-assurance-chain/actions/workflows/release.yml)
 
 This directory is the standalone seed repository for the future `0AI Assurance
 Network` appchain. It is separate from the earlier concept package in
