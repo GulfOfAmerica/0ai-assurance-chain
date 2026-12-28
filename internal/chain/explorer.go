@@ -496,6 +496,11 @@ const explorerHTML = `<!DOCTYPE html>
       </div>
       <pre id="metrics-pre" class="metrics-box">Loading metrics...</pre>
     </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Webhook Alerts (/webhooks/status)</h2><span id="webhooks-summary" class="badge badge-blue">Disabled</span></div>
+      <div id="webhooks-kv" class="kv-grid"></div>
+      <div class="table-wrap"><table id="tbl-webhooks"></table></div>
+    </div>
   </section>
 </main>
 
@@ -677,7 +682,8 @@ const explorerHTML = `<!DOCTYPE html>
         fetchJSON("/checkpoint/latest").catch(function() { return null; }),
         fetchJSON("/staking/delegations").catch(function() { return { delegations: [] }; }),
         fetchJSON("/staking/unbonding").catch(function() { return { unbonding: [] }; }),
-        fetchJSON("/staking/rewards").catch(function() { return { rewards: [], total_accrued: 0 }; })
+        fetchJSON("/staking/rewards").catch(function() { return { rewards: [], total_accrued: 0 }; }),
+        fetchJSON("/webhooks/status").catch(function() { return { enabled: false, targets: [], total_delivered: 0, total_failed: 0, total_dropped: 0 }; })
       ]);
 
       var st = results[0] || {};
@@ -963,6 +969,7 @@ const explorerHTML = `<!DOCTYPE html>
       }), "No state snapshots persisted yet");
 
       renderMetrics();
+      renderWebhooks(results[24] || {});
     } catch (err) {
       banner.style.display = "block";
       banner.textContent = "RPC refresh error: " + (err && err.message ? err.message : String(err));
@@ -986,6 +993,38 @@ const explorerHTML = `<!DOCTYPE html>
       badge.className = "badge badge-red";
       badge.textContent = "VERIFY ERR";
     }
+  }
+
+  function renderWebhooks(resp) {
+    var wh = resp || {};
+    var targets = wh.targets || [];
+    var summary = document.getElementById("webhooks-summary");
+    if (summary) {
+      var on = !!wh.enabled && targets.length > 0;
+      summary.className = "badge " + (on ? "badge-green" : "badge-blue");
+      summary.textContent = on ? ("Enabled (" + targets.length + " target" + (targets.length === 1 ? "" : "s") + ")") : "Disabled";
+    }
+    renderKV("webhooks-kv", [
+      ["Enabled", wh.enabled ? "yes" : "no"],
+      ["Delivered", fmtNum(wh.total_delivered || 0)],
+      ["Failed", fmtNum(wh.total_failed || 0)],
+      ["Dropped", fmtNum(wh.total_dropped || 0)]
+    ]);
+    renderTable("tbl-webhooks", ["ID", "Target URL", "Signing", "Subscribed Events", "Delivered", "Failed", "Dropped", "Last Status", "Last Delivery"], targets.map(function(tg) {
+      var events = (tg.events && tg.events.length) ? tg.events.join(", ") : "all events";
+      var last = tg.last_status ? String(tg.last_status) : (tg.last_error ? "error" : "-");
+      return [
+        tg.id || "-",
+        { mono: true, text: tg.url || "-", title: tg.url || "" },
+        makeBadge(tg.signed ? "Signed HMAC-SHA256" : "Unsigned", tg.signed ? "green" : "amber"),
+        events,
+        fmtNum(tg.delivered || 0),
+        fmtNum(tg.failed || 0),
+        fmtNum(tg.dropped || 0),
+        { mono: true, text: last, title: tg.last_error || "" },
+        { mono: true, text: tg.last_delivery_at || "-" }
+      ];
+    }), "No webhook targets configured");
   }
 
   function renderMultisig(accountsResp, proposalsResp, checkpoint, denom) {

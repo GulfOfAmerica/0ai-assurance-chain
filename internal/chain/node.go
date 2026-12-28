@@ -79,6 +79,9 @@ type Node struct {
 
 	eventsMu sync.Mutex
 	events   *EventHub
+
+	webhooksMu sync.Mutex
+	webhooks   *WebhookDispatcher
 }
 
 // OpenNode opens and verifies an initialized chain directory and constructs a runnable Node.
@@ -93,7 +96,7 @@ func OpenNode(home string) (*Node, error) {
 			txIndex[tx.Hash] = TxLocation{Height: b.Header.Height, Index: idx}
 		}
 	}
-	return &Node{
+	node := &Node{
 		store:       store,
 		state:       state,
 		blocks:      blocks,
@@ -107,7 +110,17 @@ func OpenNode(home string) (*Node, error) {
 		peers:       make(map[string]PeerInfo),
 		httpClient:  &http.Client{Timeout: 3 * time.Second},
 		events:      NewEventHub(),
-	}, nil
+	}
+	if targets, found, err := loadHomeWebhooks(store.Home); err != nil {
+		return nil, err
+	} else if found && len(targets) > 0 {
+		d, derr := NewWebhookDispatcher(targets)
+		if derr != nil {
+			return nil, derr
+		}
+		node.webhooks = d
+	}
+	return node, nil
 }
 
 // Status returns a snapshot of the node's current chain, P2P, and BFT consensus status.
@@ -182,6 +195,7 @@ func (n *Node) SubmitTx(tx Transaction) (string, error) {
 		"type": tx.Type,
 		"from": tx.From,
 	})
+	n.emitTxAcceptedWebhook(tx)
 	n.mu.Lock()
 	return tx.Hash, nil
 }
@@ -939,6 +953,7 @@ func (n *Node) HTTPHandler() http.Handler {
 	n.registerMultisigRoutes(mux)
 	n.registerCheckpointRoutes(mux)
 	n.registerStakingRoutes(mux)
+	n.registerWebhookRoutes(mux)
 
 	return n.wrapSecurity(mux)
 }
@@ -1090,6 +1105,7 @@ func (n *Node) ServeWithOptions(ctx context.Context, opts ServeOptions) error {
 			if metricsSrv != nil {
 				_ = metricsSrv.Shutdown(shutdownCtx)
 			}
+			n.CloseWebhooks()
 			return nil
 		case err := <-errCh:
 			return err

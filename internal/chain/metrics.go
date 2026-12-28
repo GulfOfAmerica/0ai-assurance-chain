@@ -66,6 +66,11 @@ func (n *Node) PrometheusMetrics() string {
 	writeGauge("zeroai_chain_snapshots_total", "Total number of persisted verifiable state snapshots on disk.", snapshotsTotal)
 	writeGauge("zeroai_chain_uptime_seconds", "Node process uptime in seconds.", fmt.Sprintf("%.3f", uptime))
 
+	wh := n.WebhookStatus()
+	writeCounter("zeroai_webhook_deliveries_total", "Total number of webhook deliveries that received a 2xx response.", wh.TotalDelivered)
+	writeCounter("zeroai_webhook_failures_total", "Total number of webhook deliveries that failed after all retry attempts.", wh.TotalFailed)
+	writeCounter("zeroai_webhook_dropped_total", "Total number of webhook deliveries dropped because the bounded dispatch queue was full.", wh.TotalDropped)
+
 	return b.String()
 }
 

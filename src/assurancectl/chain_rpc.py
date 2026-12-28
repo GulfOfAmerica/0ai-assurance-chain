@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
 import os
 import sys
@@ -215,6 +216,10 @@ class ChainRPCClient:
         """List claimable staking rewards, optionally filtered by address."""
         return self._get("/staking/rewards", {"address": address or ""})
 
+    def get_webhooks_status(self) -> dict[str, Any]:
+        """Fetch webhook alert dispatcher status (targets are redacted and never include secrets)."""
+        return self._get("/webhooks/status")
+
     def readiness(self) -> dict[str, Any]:
         """Aggregate live chain health, governance, registry, and cryptographic verification into a readiness report."""
         st = self.status()
@@ -330,6 +335,18 @@ if __name__ == "__main__":
 
 
 SARIF_LEVELS = ("error", "warning", "note", "none")
+
+
+def verify_webhook_signature(secret: str, timestamp: str, payload: bytes, signature: str) -> bool:
+    """Verify an X-0AI-Signature-256 header ("sha256=<hex>") over timestamp + "." + payload."""
+    if isinstance(payload, str):
+        payload = payload.encode("utf-8")
+    candidate = (signature or "").strip()
+    if not candidate.lower().startswith("sha256="):
+        return False
+    mac = hmac.new(secret.encode("utf-8"), timestamp.encode("utf-8") + b"." + payload, hashlib.sha256)
+    expected = "sha256=" + mac.hexdigest()
+    return hmac.compare_digest(expected.encode("ascii"), candidate.lower().encode("utf-8"))
 
 
 def compute_sarif_digest(path: str | os.PathLike[str]) -> dict[str, Any]:

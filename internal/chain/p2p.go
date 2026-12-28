@@ -322,6 +322,7 @@ func (n *Node) ApplyCommittedBlock(block Block) error {
 		"proposer":  block.Header.Proposer,
 		"timestamp": block.Header.Timestamp,
 	})
+	n.emitCommittedBlockWebhooks(block)
 	n.mu.Lock()
 	return nil
 }

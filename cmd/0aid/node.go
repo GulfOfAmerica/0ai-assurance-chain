@@ -135,6 +135,10 @@ func runNode(args []string) error {
 		peersCSV := fs.String("peers", "", "comma-separated persistent peer P2P URLs")
 		seedsCSV := fs.String("seeds", "", "comma-separated seed node P2P URLs")
 		blockTime := fs.Duration("block-time", 2*time.Second, "block production interval (0 for on-demand only)")
+		webhookURL := fs.String("webhook-url", "", "optional webhook alert receiver URL (http:// or https://)")
+		webhookSecret := fs.String("webhook-secret", "", "optional HMAC-SHA256 signing secret for --webhook-url")
+		webhookEvents := fs.String("webhook-events", "", "comma-separated events for --webhook-url (default: all events)")
+		webhooksConfig := fs.String("webhooks-config", "", "optional webhooks JSON config file (defaults to <home>/webhooks.json when present)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -145,6 +149,11 @@ func runNode(args []string) error {
 		if err != nil {
 			return err
 		}
+		if err := configureNodeWebhooks(node, *webhooksConfig, *webhookURL, *webhookSecret, *webhookEvents); err != nil {
+			node.CloseWebhooks()
+			return err
+		}
+		defer node.CloseWebhooks()
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 

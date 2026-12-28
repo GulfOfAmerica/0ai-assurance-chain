@@ -16,6 +16,7 @@ from assurancectl.chain_rpc import (
     compute_sarif_digest,
     main,
     verify_merkle_proof,
+    verify_webhook_signature,
 )
 
 
@@ -102,6 +103,30 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
             if qs.get("address", [""])[0]:
                 rewards = [r for r in rewards if r["address"] == qs["address"][0]]
             self._send(200, {"rewards": rewards, "total_accrued": sum(r["amount"] for r in rewards)})
+            return
+        if parsed.path == "/webhooks/status":
+            self._send(
+                200,
+                {
+                    "enabled": True,
+                    "targets": [
+                        {
+                            "id": "ops",
+                            "url": "https://hooks.example.invalid/0ai",
+                            "events": ["slashing_evidence"],
+                            "timeout_ms": 5000,
+                            "signed": True,
+                            "delivered": 4,
+                            "failed": 1,
+                            "dropped": 0,
+                            "last_status": 200,
+                        }
+                    ],
+                    "total_delivered": 4,
+                    "total_failed": 1,
+                    "total_dropped": 0,
+                },
+            )
             return
         if parsed.path == "/checkpoint/latest":
             height = int(qs.get("height", ["3"])[0])
@@ -399,6 +424,35 @@ class MerkleProofTests(unittest.TestCase):
         filtered = client.get_staking_rewards(address="0ai1aaa")
         self.assertEqual(filtered["rewards"], [{"address": "0ai1aaa", "amount": 7}])
         self.assertEqual(filtered["total_accrued"], 7)
+
+
+    def test_webhooks_status_endpoint(self) -> None:
+        client = ChainRPCClient(self.base_url)
+        status = client.get_webhooks_status()
+        self.assertTrue(status["enabled"])
+        self.assertEqual(status["targets"][0]["id"], "ops")
+        self.assertTrue(status["targets"][0]["signed"])
+        self.assertNotIn("secret", json.dumps(status))
+        self.assertEqual(status["total_delivered"], 4)
+
+
+class WebhookSignatureTests(unittest.TestCase):
+    def test_verify_webhook_signature(self) -> None:
+        import hashlib
+        import hmac
+
+        secret = "s3cr3t"
+        timestamp = "2026-12-27T17:00:00Z"
+        payload = b'{"event":"block_committed","height":7}'
+        digest = hmac.new(secret.encode(), timestamp.encode() + b"." + payload, hashlib.sha256).hexdigest()
+        signature = "sha256=" + digest
+        self.assertTrue(verify_webhook_signature(secret, timestamp, payload, signature))
+        self.assertTrue(verify_webhook_signature(secret, timestamp, payload, "sha256=" + digest.upper()))
+        self.assertFalse(verify_webhook_signature(secret, timestamp, payload + b" ", signature))
+        self.assertFalse(verify_webhook_signature(secret, timestamp + "1", payload, signature))
+        self.assertFalse(verify_webhook_signature("other", timestamp, payload, signature))
+        self.assertFalse(verify_webhook_signature(secret, timestamp, payload, digest))
+        self.assertFalse(verify_webhook_signature(secret, timestamp, payload, ""))
 
 
 if __name__ == "__main__":
