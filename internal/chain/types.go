@@ -469,6 +469,11 @@ type ChainState struct {
 	// Optional Milestone 10 multisig vaults, committed to the state root only once non-empty.
 	MultisigAccounts  map[string]MultisigAccount  `json:"multisig_accounts,omitempty"`
 	MultisigProposals map[string]MultisigProposal `json:"multisig_proposals,omitempty"`
+
+	// Optional Milestone 11 staking delegation state, committed to the state root only once non-empty.
+	Delegations      map[string]Delegation `json:"delegations,omitempty"`
+	UnbondingEntries []UnbondingEntry      `json:"unbonding_entries,omitempty"`
+	StakingRewards   map[string]uint64     `json:"staking_rewards,omitempty"`
 }
 
 // StateRoot computes a deterministic SHA-256 commitment over the entire ChainState
@@ -563,6 +568,9 @@ func (s *ChainState) StateRoot() (string, error) {
 		SlashingEvidence   []EquivocationEvidence `json:"slashing_evidence,omitempty"`
 		MultisigAccounts   []MultisigAccount      `json:"multisig_accounts,omitempty"`
 		MultisigProposals  []MultisigProposal     `json:"multisig_proposals,omitempty"`
+		Delegations        []Delegation           `json:"delegations,omitempty"`
+		UnbondingEntries   []UnbondingEntry       `json:"unbonding_entries,omitempty"`
+		StakingRewards     []StakingReward        `json:"staking_rewards,omitempty"`
 	}{
 		ChainID:            s.ChainID,
 		BaseDenom:          s.BaseDenom,
@@ -589,6 +597,9 @@ func (s *ChainState) StateRoot() (string, error) {
 		SlashingEvidence:   sortedSlashingEvidence(s.SlashingEvidence),
 		MultisigAccounts:   sortedMultisigAccounts(s.MultisigAccounts),
 		MultisigProposals:  sortedMultisigProposals(s.MultisigProposals),
+		Delegations:        sortedDelegations(s.Delegations),
+		UnbondingEntries:   sortedUnbondingEntries(s.UnbondingEntries),
+		StakingRewards:     sortedStakingRewards(s.StakingRewards),
 	}
 	raw, err := CanonicalJSON(canonical)
 	if err != nil {

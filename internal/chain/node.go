@@ -246,6 +246,10 @@ func (n *Node) ProduceBlockAtRound(allowEmpty bool, round uint32) (*Block, error
 		return nil, nil
 	}
 
+	if err := nextState.EndBlockStaking(nextHeight, n.proposer.Address, included); err != nil {
+		return nil, fmt.Errorf("end-block staking at height %d: %w", nextHeight, err)
+	}
+
 	stateRoot, err := nextState.StateRoot()
 	if err != nil {
 		return nil, fmt.Errorf("compute state root: %w", err)
@@ -934,6 +938,7 @@ func (n *Node) HTTPHandler() http.Handler {
 	n.registerProofRoutes(mux)
 	n.registerMultisigRoutes(mux)
 	n.registerCheckpointRoutes(mux)
+	n.registerStakingRoutes(mux)
 
 	return n.wrapSecurity(mux)
 }

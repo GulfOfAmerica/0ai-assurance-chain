@@ -172,6 +172,11 @@ func (n *Node) checkpointContextAt(height uint64) (checkpointContext, bool, erro
 				return checkpointContext{}, true, fmt.Errorf("replay block %d: %w", b.Header.Height, err)
 			}
 		}
+		if b.Header.Height > 0 {
+			if err := state.EndBlockStaking(b.Header.Height, b.Header.Proposer, b.Transactions); err != nil {
+				return checkpointContext{}, true, fmt.Errorf("replay block %d end-block staking: %w", b.Header.Height, err)
+			}
+		}
 		state.Height = b.Header.Height
 		state.LastBlockHash = b.Hash
 	}

@@ -385,6 +385,18 @@ const explorerHTML = `<!DOCTYPE html>
       <div class="table-wrap"><table id="tbl-slashing"></table></div>
     </div>
     <div class="card">
+      <div class="card-head"><h2 class="card-title">Active Delegations (/staking/delegations)</h2></div>
+      <div class="table-wrap"><table id="tbl-staking-delegations"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Unbonding Queue (/staking/unbonding)</h2></div>
+      <div class="table-wrap"><table id="tbl-staking-unbonding"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Claimable Staking Rewards (/staking/rewards)</h2><span id="staking-rewards-summary" class="badge badge-blue">Total accrued: 0</span></div>
+      <div class="table-wrap"><table id="tbl-staking-rewards"></table></div>
+    </div>
+    <div class="card">
       <div class="card-head"><h2 class="card-title">P2P Peers (/p2p/peers)</h2></div>
       <div class="table-wrap"><table id="tbl-peers"></table></div>
     </div>
@@ -662,7 +674,10 @@ const explorerHTML = `<!DOCTYPE html>
         fetchJSON("/slashing/evidence"),
         fetchJSON("/multisig/accounts").catch(function() { return { accounts: [] }; }),
         fetchJSON("/multisig/proposals").catch(function() { return { proposals: [] }; }),
-        fetchJSON("/checkpoint/latest").catch(function() { return null; })
+        fetchJSON("/checkpoint/latest").catch(function() { return null; }),
+        fetchJSON("/staking/delegations").catch(function() { return { delegations: [] }; }),
+        fetchJSON("/staking/unbonding").catch(function() { return { unbonding: [] }; }),
+        fetchJSON("/staking/rewards").catch(function() { return { rewards: [], total_accrued: 0 }; })
       ]);
 
       var st = results[0] || {};
@@ -880,6 +895,7 @@ const explorerHTML = `<!DOCTYPE html>
       renderFindings();
 
       renderMultisig(results[18] || {}, results[19] || {}, results[20], denom);
+      renderStaking(results[21] || {}, results[22] || {}, results[23] || {}, denom);
 
   function renderPosture(posture) {
     posture = posture || {};
@@ -1016,6 +1032,40 @@ const explorerHTML = `<!DOCTYPE html>
         makeBadge(pr.status || "-", pr.status === "executed" ? "green" : statusVariant(pr.status))
       ];
     }), "No multisig spend proposals");
+  }
+
+  function renderStaking(delegationsResp, unbondingResp, rewardsResp, denom) {
+    var delegations = (delegationsResp && delegationsResp.delegations) || [];
+    renderTable("tbl-staking-delegations", ["Delegator", "Validator", "Amount", "Created", "Updated"], delegations.map(function(d) {
+      return [
+        { mono: true, text: shortHash(d.delegator, 16), title: d.delegator },
+        { mono: true, text: d.validator || "-" },
+        fmtNum(d.amount) + " " + denom,
+        fmtNum(d.created_height),
+        fmtNum(d.updated_height)
+      ];
+    }), "No active delegations");
+
+    var unbonding = (unbondingResp && unbondingResp.unbonding) || [];
+    renderTable("tbl-staking-unbonding", ["Delegator", "Validator", "Amount", "Created", "Completion"], unbonding.map(function(e) {
+      return [
+        { mono: true, text: shortHash(e.delegator, 16), title: e.delegator },
+        { mono: true, text: e.validator || "-" },
+        fmtNum(e.amount) + " " + denom,
+        fmtNum(e.creation_height),
+        fmtNum(e.completion_height)
+      ];
+    }), "No unbonding entries");
+
+    var rewards = (rewardsResp && rewardsResp.rewards) || [];
+    var summary = document.getElementById("staking-rewards-summary");
+    if (summary) summary.textContent = "Total accrued: " + fmtNum((rewardsResp && rewardsResp.total_accrued) || 0) + " " + denom;
+    renderTable("tbl-staking-rewards", ["Address", "Amount"], rewards.map(function(rw) {
+      return [
+        { mono: true, text: shortHash(rw.address, 16), title: rw.address },
+        fmtNum(rw.amount) + " " + denom
+      ];
+    }), "No claimable staking rewards");
   }
 
   // Tab switching

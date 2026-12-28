@@ -219,6 +219,9 @@ func (n *Node) EvaluateProposal(req ProposeRequest) (PrecommitVote, error) {
 			return PrecommitVote{}, fmt.Errorf("proposal tx %d failed execution: %w", idx, err)
 		}
 	}
+	if err := sim.EndBlockStaking(b.Header.Height, b.Header.Proposer, b.Transactions); err != nil {
+		return PrecommitVote{}, fmt.Errorf("proposal end-block staking failed: %w", err)
+	}
 	computedRoot, err := sim.StateRoot()
 	if err != nil {
 		return PrecommitVote{}, err
@@ -274,6 +277,9 @@ func (n *Node) ApplyCommittedBlock(block Block) error {
 		if err := nextState.ApplyTransaction(tx, block.Header.Height, block.Header.Timestamp); err != nil {
 			return fmt.Errorf("block %d tx %d failed execution: %w", block.Header.Height, idx, err)
 		}
+	}
+	if err := nextState.EndBlockStaking(block.Header.Height, block.Header.Proposer, block.Transactions); err != nil {
+		return fmt.Errorf("block %d end-block staking failed: %w", block.Header.Height, err)
 	}
 	computedRoot, err := nextState.StateRoot()
 	if err != nil {

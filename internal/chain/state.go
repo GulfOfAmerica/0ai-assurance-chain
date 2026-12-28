@@ -210,6 +210,9 @@ func (s *ChainState) Clone() *ChainState {
 		SlashingEvidence:   make(map[string]EquivocationEvidence, len(s.SlashingEvidence)),
 		MultisigAccounts:   make(map[string]MultisigAccount, len(s.MultisigAccounts)),
 		MultisigProposals:  make(map[string]MultisigProposal, len(s.MultisigProposals)),
+		Delegations:        make(map[string]Delegation, len(s.Delegations)),
+		UnbondingEntries:   append([]UnbondingEntry(nil), s.UnbondingEntries...),
+		StakingRewards:     make(map[string]uint64, len(s.StakingRewards)),
 	}
 	for k, v := range s.FeeSplitBps {
 		cp.FeeSplitBps[k] = v
@@ -263,6 +266,12 @@ func (s *ChainState) Clone() *ChainState {
 	for k, v := range s.MultisigProposals {
 		cp.MultisigProposals[k] = cloneMultisigProposal(v)
 	}
+	for k, v := range s.Delegations {
+		cp.Delegations[k] = v
+	}
+	for k, v := range s.StakingRewards {
+		cp.StakingRewards[k] = v
+	}
 	return cp
 }
 
@@ -288,6 +297,7 @@ func (s *ChainState) ensureSecurityMaps() {
 	}
 	s.ensureSlashingMap()
 	s.ensureMultisigMaps()
+	s.ensureStakingMaps()
 }
 
 func (s *ChainState) getOrCreateAccount(addr string) *Account {
@@ -668,6 +678,18 @@ func (s *ChainState) ApplyTransaction(tx Transaction, blockHeight uint64, blockT
 		}
 	case TxTypeMultisigApprove:
 		if err := s.applyMultisigApprove(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxTypeDelegate:
+		if err := s.applyDelegate(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxTypeUndelegate:
+		if err := s.applyUndelegate(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxTypeClaimRewards:
+		if err := s.applyClaimRewards(tx, sender); err != nil {
 			return err
 		}
 	default:

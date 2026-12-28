@@ -74,6 +74,35 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
                     proposals = [x for x in proposals if x[key] == qs[key][0]]
             self._send(200, {"proposals": proposals})
             return
+        if parsed.path == "/staking/delegations":
+            delegations = [
+                {"delegator": "0ai1aaa", "validator": "val-1", "amount": 100},
+                {"delegator": "0ai1bbb", "validator": "val-2", "amount": 200},
+            ]
+            if qs.get("delegator", [""])[0]:
+                delegations = [d for d in delegations if d["delegator"] == qs["delegator"][0]]
+            if qs.get("validator", [""])[0]:
+                delegations = [d for d in delegations if d["validator"] == qs["validator"][0]]
+            self._send(200, {"delegations": delegations})
+            return
+        if parsed.path == "/staking/unbonding":
+            entries = [
+                {"delegator": "0ai1aaa", "validator": "val-1", "amount": 10, "completion_height": 8},
+                {"delegator": "0ai1bbb", "validator": "val-1", "amount": 20, "completion_height": 9},
+            ]
+            if qs.get("delegator", [""])[0]:
+                entries = [e for e in entries if e["delegator"] == qs["delegator"][0]]
+            self._send(200, {"unbonding": entries})
+            return
+        if parsed.path == "/staking/rewards":
+            rewards = [
+                {"address": "0ai1aaa", "amount": 7},
+                {"address": "0ai1bbb", "amount": 3},
+            ]
+            if qs.get("address", [""])[0]:
+                rewards = [r for r in rewards if r["address"] == qs["address"][0]]
+            self._send(200, {"rewards": rewards, "total_accrued": sum(r["amount"] for r in rewards)})
+            return
         if parsed.path == "/checkpoint/latest":
             height = int(qs.get("height", ["3"])[0])
             self._send(200, {"chain_id": "0ai-assurance-1", "height": height, "checkpoint_hash": f"cp{height}"})
@@ -351,6 +380,25 @@ class MerkleProofTests(unittest.TestCase):
         self.assertEqual(client.get_latest_checkpoint(height=2)["height"], 2)
         with self.assertRaises(ValueError):
             client.get_latest_checkpoint(height=-1)
+
+    def test_staking_endpoints(self) -> None:
+        client = ChainRPCClient(self.base_url)
+        self.assertEqual(len(client.get_staking_delegations()["delegations"]), 2)
+        self.assertEqual(
+            client.get_staking_delegations(delegator="0ai1aaa")["delegations"][0]["validator"],
+            "val-1",
+        )
+        self.assertEqual(
+            client.get_staking_delegations(validator="val-2")["delegations"][0]["delegator"],
+            "0ai1bbb",
+        )
+        self.assertEqual(len(client.get_staking_unbonding()["unbonding"]), 2)
+        self.assertEqual(client.get_staking_unbonding(delegator="0ai1bbb")["unbonding"][0]["amount"], 20)
+        rewards = client.get_staking_rewards()
+        self.assertEqual(rewards["total_accrued"], 10)
+        filtered = client.get_staking_rewards(address="0ai1aaa")
+        self.assertEqual(filtered["rewards"], [{"address": "0ai1aaa", "amount": 7}])
+        self.assertEqual(filtered["total_accrued"], 7)
 
 
 if __name__ == "__main__":

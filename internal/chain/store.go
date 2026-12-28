@@ -312,6 +312,11 @@ func ReplayAndVerify(home string) (*ChainState, []Block, *VerifyReport, error) {
 			}
 			txCount++
 		}
+		if b.Header.Height > 0 {
+			if err := state.EndBlockStaking(b.Header.Height, b.Header.Proposer, b.Transactions); err != nil {
+				return nil, nil, nil, fmt.Errorf("block %d end-block staking failed: %w", b.Header.Height, err)
+			}
+		}
 		computedRoot, err := state.StateRoot()
 		if err != nil {
 			return nil, nil, nil, fmt.Errorf("compute state root at block %d: %w", b.Header.Height, err)

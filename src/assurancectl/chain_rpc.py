@@ -199,6 +199,22 @@ class ChainRPCClient:
             params["height"] = str(height)
         return self._get("/checkpoint/latest", params)
 
+    def get_staking_delegations(
+        self,
+        delegator: str | None = None,
+        validator: str | None = None,
+    ) -> dict[str, Any]:
+        """List active staking delegations, optionally filtered by delegator or validator."""
+        return self._get("/staking/delegations", {"delegator": delegator or "", "validator": validator or ""})
+
+    def get_staking_unbonding(self, delegator: str | None = None) -> dict[str, Any]:
+        """List unbonding staking entries, optionally filtered by delegator."""
+        return self._get("/staking/unbonding", {"delegator": delegator or ""})
+
+    def get_staking_rewards(self, address: str | None = None) -> dict[str, Any]:
+        """List claimable staking rewards, optionally filtered by address."""
+        return self._get("/staking/rewards", {"address": address or ""})
+
     def readiness(self) -> dict[str, Any]:
         """Aggregate live chain health, governance, registry, and cryptographic verification into a readiness report."""
         st = self.status()
