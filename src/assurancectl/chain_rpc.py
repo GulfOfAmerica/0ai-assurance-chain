@@ -171,6 +171,13 @@ class ChainRPCClient:
         """Return the aggregate security posture and per-service release gates."""
         return self._get("/security/posture")
 
+    def get_tx_proof(self, tx_hash: str) -> dict[str, Any]:
+        """Fetch the Merkle inclusion proof bundle for a committed transaction hash."""
+        cleaned = (tx_hash or "").strip()
+        if not cleaned:
+            raise ValueError("tx_hash is required")
+        return self._get("/proof/tx", {"hash": cleaned})
+
     def readiness(self) -> dict[str, Any]:
         """Aggregate live chain health, governance, registry, and cryptographic verification into a readiness report."""
         st = self.status()
@@ -335,3 +342,80 @@ def compute_sarif_digest(path: str | os.PathLike[str]) -> dict[str, Any]:
         "result_count": result_count,
         "severity_counts": counts,
     }
+
+
+def _merkle_leaf(tx_hash: str) -> bytes:
+    """Mirror Go ComputeMerkleRoot leaf handling: decode 32-byte hex, else SHA-256 of the string."""
+    try:
+        raw = bytes.fromhex(tx_hash)
+    except (ValueError, TypeError):
+        return hashlib.sha256(str(tx_hash).encode("utf-8")).digest()
+    if len(raw) != 32:
+        return hashlib.sha256(str(tx_hash).encode("utf-8")).digest()
+    return raw
+
+
+def verify_merkle_proof(proof: dict[str, Any]) -> bool:
+    """Verify a TxMerkleProof dict by recomputing the SHA-256 Merkle root from its sibling path.
+
+    Matches Go chain.VerifyMerkleProof: odd trailing nodes are duplicated, sibling sides must be
+    consistent with tx_index, and the recomputed root must equal tx_merkle_root.
+    Accepts either the proof object itself or a bundle containing a "proof" object.
+    """
+    if not isinstance(proof, dict):
+        return False
+    if isinstance(proof.get("proof"), dict):
+        proof = proof["proof"]
+    try:
+        tx_hash = proof["tx_hash"]
+        index = proof["tx_index"]
+        count = proof["tx_count"]
+        root = str(proof["tx_merkle_root"]).strip().lower()
+        steps = proof.get("steps") or []
+    except (KeyError, TypeError):
+        return False
+    if not isinstance(tx_hash, str) or not isinstance(steps, list):
+        return False
+    if isinstance(index, bool) or isinstance(count, bool) or not isinstance(index, int) or not isinstance(count, int):
+        return False
+    if count <= 0 or index < 0 or index >= count or len(steps) > 64:
+        return False
+    try:
+        if len(bytes.fromhex(root)) != 32:
+            return False
+    except ValueError:
+        return False
+
+    cur = _merkle_leaf(tx_hash)
+    pos = index
+    width = count
+    step_idx = 0
+    while width > 1:
+        if step_idx >= len(steps):
+            return False
+        step = steps[step_idx]
+        step_idx += 1
+        if not isinstance(step, dict):
+            return False
+        try:
+            sibling = bytes.fromhex(str(step.get("hash", "")).strip())
+        except ValueError:
+            return False
+        if len(sibling) != 32:
+            return False
+        side = str(step.get("side", "")).strip().lower()
+        if pos % 2 == 0:
+            if side != "right":
+                return False
+            if pos + 1 >= width and sibling != cur:
+                return False
+            cur = hashlib.sha256(cur + sibling).digest()
+        else:
+            if side != "left":
+                return False
+            cur = hashlib.sha256(sibling + cur).digest()
+        pos //= 2
+        width = (width + 1) // 2
+    if step_idx != len(steps):
+        return False
+    return cur.hex() == root

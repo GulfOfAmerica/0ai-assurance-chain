@@ -231,6 +231,10 @@ const explorerHTML = `<!DOCTYPE html>
   th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; }
   tr:hover td { background: rgba(56,189,248,0.04); }
   .mono { font-family: var(--mono); font-size: 12px; }
+  .proof-btn { padding: 2px 8px; font-size: 11px; }
+  .proof-panel { margin-top: 12px; border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--surface-2); }
+  .proof-steps { margin: 8px 0 0; padding-left: 20px; font-family: var(--mono); font-size: 12px; word-break: break-all; }
+  .proof-note { color: var(--muted); font-size: 12px; margin-top: 6px; }
   .empty { color: var(--muted); padding: 14px 4px; font-style: italic; }
   .kv-grid {
     display: grid;
@@ -357,6 +361,12 @@ const explorerHTML = `<!DOCTYPE html>
         </div>
       </div>
       <div class="table-wrap"><table id="tbl-txs"></table></div>
+      <div id="proof-panel" class="proof-panel" hidden>
+        <div class="card-head"><h2 class="card-title">Transaction Merkle Inclusion Proof</h2><span id="proof-badge" class="badge">Not verified</span></div>
+        <div id="proof-summary" class="kv-grid"></div>
+        <ol id="proof-steps" class="proof-steps"></ol>
+        <div id="proof-commit" class="proof-note"></div>
+      </div>
     </div>
   </section>
 
@@ -699,14 +709,15 @@ const explorerHTML = `<!DOCTYPE html>
 
       // Indexed Txs table
       var txs = txsResp.transactions || txsResp.txs || [];
-      renderTable("tbl-txs", ["Height", "Tx Hash", "Type", "From", "Fee", "Timestamp"], txs.map(function(t) {
+      renderTable("tbl-txs", ["Height", "Tx Hash", "Type", "From", "Fee", "Timestamp", "Proof"], txs.map(function(t) {
         return [
           fmtNum(t.height),
           { mono: true, text: shortHash(t.tx_hash, 16), title: t.tx_hash },
           makeBadge(t.type || "-", "blue"),
           { mono: true, text: shortHash(t.from, 16), title: t.from },
           fmtNum(t.fee) + " " + denom,
-          { mono: true, text: t.timestamp || "-" }
+          { mono: true, text: t.timestamp || "-" },
+          makeProofButton(t.tx_hash)
         ];
       }), "No matching transactions");
 
@@ -1021,6 +1032,192 @@ const explorerHTML = `<!DOCTYPE html>
     } catch (err) {
       setSSEBadge("SSE: unavailable", "");
     }
+  }
+
+  function makeProofButton(hash) {
+    var btn = el("button", "proof-btn", "Verify Proof");
+    btn.type = "button";
+    btn.disabled = !hash;
+    btn.addEventListener("click", function() { verifyTxProof(hash); });
+    return btn;
+  }
+
+  function proofHexToBytes(h) {
+    var s = String(h || "").trim();
+    if (s.length === 0 || s.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(s)) return null;
+    var out = new Uint8Array(s.length / 2);
+    for (var i = 0; i < out.length; i++) out[i] = parseInt(s.substr(i * 2, 2), 16);
+    return out;
+  }
+
+  function proofBytesToHex(buf) {
+    var bytes = new Uint8Array(buf);
+    var out = "";
+    for (var i = 0; i < bytes.length; i++) out += (bytes[i] < 16 ? "0" : "") + bytes[i].toString(16);
+    return out;
+  }
+
+  function proofSHA256(bytes) {
+    return crypto.subtle.digest("SHA-256", bytes).then(function(d) { return new Uint8Array(d); });
+  }
+
+  function proofConcat(a, b) {
+    var out = new Uint8Array(a.length + b.length);
+    out.set(a, 0);
+    out.set(b, a.length);
+    return out;
+  }
+
+  function proofEqual(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+
+  // Recomputes the Merkle root exactly like Go ComputeMerkleRoot / VerifyMerkleProof.
+  function recomputeMerkleRoot(proof) {
+    var count = Number(proof.tx_count);
+    var index = Number(proof.tx_index);
+    var steps = proof.steps || [];
+    if (!Number.isInteger(count) || !Number.isInteger(index) || count <= 0 || index < 0 || index >= count) {
+      return Promise.resolve({ ok: false, reason: "invalid tx_index/tx_count" });
+    }
+    var leafHex = proofHexToBytes(proof.tx_hash);
+    var leafPromise = (leafHex && leafHex.length === 32)
+      ? Promise.resolve(leafHex)
+      : proofSHA256(new TextEncoder().encode(String(proof.tx_hash || "")));
+    return leafPromise.then(function(leaf) {
+      var cur = leaf;
+      var pos = index;
+      var width = count;
+      var stepIdx = 0;
+      var trace = [];
+      function next() {
+        if (width <= 1) {
+          if (stepIdx !== steps.length) return { ok: false, reason: "unexpected extra proof steps", root: proofBytesToHex(cur), trace: trace };
+          var root = proofBytesToHex(cur);
+          var ok = root === String(proof.tx_merkle_root || "").toLowerCase();
+          return { ok: ok, reason: ok ? "" : "recomputed root does not match tx_merkle_root", root: root, trace: trace };
+        }
+        if (stepIdx >= steps.length) return { ok: false, reason: "proof is missing step " + stepIdx, root: proofBytesToHex(cur), trace: trace };
+        var step = steps[stepIdx] || {};
+        stepIdx++;
+        var sib = proofHexToBytes(step.hash);
+        if (!sib || sib.length !== 32) return { ok: false, reason: "step " + (stepIdx - 1) + " hash is not 32-byte hex", trace: trace };
+        var side = String(step.side || "").trim().toLowerCase();
+        var combined;
+        if (pos % 2 === 0) {
+          if (side !== "right") return { ok: false, reason: "step " + (stepIdx - 1) + " side inconsistent with index", trace: trace };
+          if (pos + 1 >= width && !proofEqual(sib, cur)) return { ok: false, reason: "duplicated odd leaf mismatch", trace: trace };
+          combined = proofConcat(cur, sib);
+        } else {
+          if (side !== "left") return { ok: false, reason: "step " + (stepIdx - 1) + " side inconsistent with index", trace: trace };
+          combined = proofConcat(sib, cur);
+        }
+        trace.push({ level: stepIdx - 1, side: side, sibling: proofBytesToHex(sib) });
+        return proofSHA256(combined).then(function(parent) {
+          cur = parent;
+          pos = Math.floor(pos / 2);
+          width = Math.floor((width + 1) / 2);
+          return next();
+        });
+      }
+      return next();
+    });
+  }
+
+  function renderProofPanel(bundle, result, badgeText, variant, validators) {
+    var panel = document.getElementById("proof-panel");
+    panel.hidden = false;
+    var badge = document.getElementById("proof-badge");
+    badge.className = "badge" + (variant ? " badge-" + variant : "");
+    badge.textContent = badgeText;
+    var proof = (bundle && bundle.proof) || {};
+    var header = (bundle && bundle.header) || {};
+    var summary = document.getElementById("proof-summary");
+    clearNode(summary);
+    var headerRootOk = String(header.tx_root || "").toLowerCase() === String(proof.tx_merkle_root || "").toLowerCase();
+    [
+      ["Tx Hash", proof.tx_hash || "-"],
+      ["Block Height", fmtNum(proof.block_height)],
+      ["Tx Index", fmtNum(proof.tx_index) + " of " + fmtNum(proof.tx_count)],
+      ["Block Hash", proof.block_hash || "-"],
+      ["Merkle Root (header)", proof.tx_merkle_root || "-"],
+      ["Merkle Root (recomputed)", (result && result.root) || "-"],
+      ["Header tx_root matches", headerRootOk ? "yes" : "no"],
+      ["Detail", (result && result.reason) || "Merkle path recomputed in browser with WebCrypto SHA-256"]
+    ].forEach(function(pair) {
+      var item = el("div", "kv-item");
+      item.appendChild(el("div", "kv-k", pair[0]));
+      item.appendChild(el("div", "kv-v mono", pair[1]));
+      summary.appendChild(item);
+    });
+    var list = document.getElementById("proof-steps");
+    clearNode(list);
+    var steps = proof.steps || [];
+    if (steps.length === 0) {
+      list.appendChild(el("li", "", "Single-transaction block: the leaf hash is the Merkle root (no siblings)."));
+    }
+    steps.forEach(function(st) {
+      list.appendChild(el("li", "", "sibling on " + String(st.side || "?") + ": " + String(st.hash || "-")));
+    });
+    var commitEl = document.getElementById("proof-commit");
+    var commit = bundle && bundle.commit;
+    if (!commit) {
+      commitEl.textContent = "BFT commit: none attached to this block.";
+      return;
+    }
+    var votes = commit.votes || [];
+    var power = {};
+    (validators || []).forEach(function(v) { power[v.address] = Number(v.voting_power) || 0; });
+    var signed = 0;
+    var names = votes.map(function(v) {
+      signed += power[v.validator] || 0;
+      return shortHash(v.validator, 14);
+    });
+    var commitOk = String(commit.block_hash || "").toLowerCase() === String(proof.block_hash || "").toLowerCase() && Number(commit.height) === Number(proof.block_height);
+    commitEl.textContent = "BFT commit: " + votes.length + " precommit signer(s) [" + names.join(", ") + "]"
+      + " | signed voting power " + fmtNum(signed) + " / quorum " + fmtNum(bundle.quorum_voting_power)
+      + " | round " + fmtNum(commit.round)
+      + " | commit binds to proof block: " + (commitOk ? "yes" : "no")
+      + " | node verified: " + (bundle.verified ? "yes" : "no");
+  }
+
+  function verifyTxProof(hash) {
+    var panel = document.getElementById("proof-panel");
+    panel.hidden = false;
+    var badge = document.getElementById("proof-badge");
+    badge.className = "badge badge-blue";
+    badge.textContent = "Verifying...";
+    Promise.all([
+      fetch("/proof/tx?hash=" + encodeURIComponent(hash)).then(function(r) {
+        if (!r.ok) throw new Error("GET /proof/tx returned HTTP " + r.status);
+        return r.json();
+      }),
+      fetch("/validators").then(function(r) { return r.ok ? r.json() : { validators: [] }; }).catch(function() { return { validators: [] }; })
+    ]).then(function(res) {
+      var bundle = res[0];
+      var validators = (res[1] && res[1].validators) || [];
+      if (!window.crypto || !window.crypto.subtle || typeof TextEncoder === "undefined") {
+        renderProofPanel(bundle, { reason: "WebCrypto (crypto.subtle) is unavailable in this insecure context; open the explorer via http://127.0.0.1 or https to verify in-browser." }, "Not verified (no WebCrypto)", "amber", validators);
+        return null;
+      }
+      return recomputeMerkleRoot(bundle.proof || {}).then(function(result) {
+        var header = bundle.header || {};
+        var headerOk = String(header.tx_root || "").toLowerCase() === String((bundle.proof || {}).tx_merkle_root || "").toLowerCase();
+        var ok = result.ok && headerOk;
+        if (result.ok && !headerOk) result.reason = "header tx_root does not match proof tx_merkle_root";
+        renderProofPanel(bundle, result, ok ? "Verified" : "Failed", ok ? "green" : "red", validators);
+      });
+    }).catch(function(err) {
+      badge.className = "badge badge-red";
+      badge.textContent = "Failed";
+      var summary = document.getElementById("proof-summary");
+      clearNode(summary);
+      summary.appendChild(el("div", "kv-v", "Proof lookup error: " + (err && err.message ? err.message : String(err))));
+      clearNode(document.getElementById("proof-steps"));
+      document.getElementById("proof-commit").textContent = "";
+    });
   }
 
   refreshAll();
