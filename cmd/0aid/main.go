@@ -17,6 +17,7 @@ var (
 	version = "0.1.0-dev"
 	commit  = "unknown"
 )
+
 const checkpointSignerPolicyPath = "config/governance/checkpoint-signers.json"
 
 func main() {

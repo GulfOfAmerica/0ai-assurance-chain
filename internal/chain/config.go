@@ -454,15 +454,15 @@ func InitGenesisNetwork(opts GenesisInitOptions) (GenesisInitManifest, error) {
 	}
 
 	genesis := GenesisConfig{
-		ChainID:             chainID,
-		GenesisTime:         genesisTime,
-		BaseDenom:           DefaultBaseDenom,
-		DisplayDenom:        DefaultDisplayDenom,
-		ProposalBond:        DefaultProposalBond,
+		ChainID:        chainID,
+		GenesisTime:    genesisTime,
+		BaseDenom:      DefaultBaseDenom,
+		DisplayDenom:   DefaultDisplayDenom,
+		ProposalBond:   DefaultProposalBond,
 		MinSelfBond:    DefaultMinSelfBond,
 		MinAuditorBond: DefaultMinAuditorBond,
-		Accounts:            accounts,
-		Validators:          validators,
+		Accounts:       accounts,
+		Validators:     validators,
 	}
 	if err := ValidateGenesisConfig(genesis); err != nil {
 		return GenesisInitManifest{}, fmt.Errorf("generated genesis failed validation: %w", err)
