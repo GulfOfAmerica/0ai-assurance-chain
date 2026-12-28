@@ -231,6 +231,22 @@ class ChainRPCClient:
             raise ValueError("service_id is required")
         return self._get("/policies/evaluate", {"service_id": svc})
 
+    def get_modules(self) -> dict[str, Any]:
+        """List formal chain modules, tx types, and live state counts."""
+        return self._get("/modules")
+
+    def get_module_invariants(self) -> dict[str, Any]:
+        """Fetch deterministic cross-module state invariant health report."""
+        return self._get("/modules/invariants")
+
+    def get_registry_summary(self) -> dict[str, Any]:
+        """Fetch service registry summary joined with releases, attestations, CVD findings, and compliance."""
+        return self._get("/registry/summary")
+
+    def get_audit_bundle(self) -> dict[str, Any]:
+        """Fetch the BFT-anchored external audit bundle for offline verification."""
+        return self._get("/audit/bundle")
+
     def readiness(self) -> dict[str, Any]:
         """Aggregate live chain health, governance, registry, and cryptographic verification into a readiness report."""
         st = self.status()

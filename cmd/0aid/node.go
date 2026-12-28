@@ -23,7 +23,7 @@ import (
 
 func runKeys(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: 0aid keys <new|show> [flags]")
+		return errors.New("usage: 0aid keys <new|show|derive|seal|unseal> [flags]")
 	}
 	switch args[0] {
 	case "new":
@@ -70,8 +70,14 @@ func runKeys(args []string) error {
 			"public_key": kp.PubKeyHex(),
 		})
 
+	case "derive":
+		return runKeysDerive(args[1:])
+	case "seal":
+		return runKeysSeal(args[1:])
+	case "unseal":
+		return runKeysUnseal(args[1:])
 	default:
-		return errors.New("usage: 0aid keys <new|show> [flags]")
+		return errors.New("usage: 0aid keys <new|show|derive|seal|unseal> [flags]")
 	}
 }
 

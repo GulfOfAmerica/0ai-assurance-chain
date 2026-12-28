@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -106,6 +107,11 @@ func SaveKeyFile(path string, kp KeyPair) error {
 	encoded = append(encoded, '\n')
 	if err := os.WriteFile(clean, encoded, 0o600); err != nil {
 		return fmt.Errorf("write key file: %w", err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(clean, 0o600); err != nil {
+			return fmt.Errorf("chmod key file: %w", err)
+		}
 	}
 	return nil
 }

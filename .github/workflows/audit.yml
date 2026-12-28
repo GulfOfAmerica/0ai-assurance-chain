@@ -1,0 +1,64 @@
+name: External Audit
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: external-audit-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: Pure-Stdlib Audit & Smoke Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Verify zero third-party dependencies in go.mod
+        run: |
+          if grep -qE '^[[:space:]]*require([[:space:]]|\()' go.mod; then
+            echo "ERROR: go.mod must remain strictly pure Go stdlib with zero third-party dependencies"
+            cat go.mod
+            exit 1
+          fi
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run Go race test suite
+        run: go test -race -timeout 180s ./...
+
+      - name: Build 0aid and run v2.0 external audit smoke suite
+        run: |
+          go build -o /tmp/0aid ./cmd/0aid
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "$TMPDIR"' EXIT
+
+          printf '%s' 'ci-audit-deterministic-seed-v2' > "$TMPDIR/seed.bin"
+          /tmp/0aid keys derive --seed-file "$TMPDIR/seed.bin" --path "m/0ai/val-1" --name val-1 --out "$TMPDIR/val1.json"
+
+          export ZEROAI_KEY_PASSPHRASE="ci-audit-ephemeral-passphrase"
+          /tmp/0aid keys seal --in "$TMPDIR/val1.json" --out "$TMPDIR/val1.sealed.json" --passphrase-env ZEROAI_KEY_PASSPHRASE
+          /tmp/0aid keys unseal --in "$TMPDIR/val1.sealed.json" --out "$TMPDIR/val1.unsealed.json" --passphrase-env ZEROAI_KEY_PASSPHRASE
+          diff -u "$TMPDIR/val1.json" "$TMPDIR/val1.unsealed.json"
+
+          for prof in dev testnet mainnet; do
+            /tmp/0aid config init --profile "$prof" --out "$TMPDIR/$prof.config.json"
+            /tmp/0aid config validate --file "$TMPDIR/$prof.config.json"
+          done
+
+          /tmp/0aid bench --txs 50 --block-size 25

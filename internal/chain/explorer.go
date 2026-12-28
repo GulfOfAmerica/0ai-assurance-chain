@@ -505,6 +505,17 @@ const explorerHTML = `<!DOCTYPE html>
       <div id="webhooks-kv" class="kv-grid"></div>
       <div class="table-wrap"><table id="tbl-webhooks"></table></div>
     </div>
+    <div class="card">
+      <div class="card-head">
+        <h2 class="card-title">Modules &amp; Audit Invariants (/modules)</h2>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <span id="invariants-badge" class="badge badge-blue">Checking...</span>
+          <a href="/audit/bundle" target="_blank" rel="noopener noreferrer" class="btn" style="text-decoration:none;">Download Audit Bundle (/audit/bundle)</a>
+        </div>
+      </div>
+      <div id="invariants-kv" class="kv-grid"></div>
+      <div class="table-wrap"><table id="tbl-modules"></table></div>
+    </div>
   </section>
 </main>
 
@@ -688,7 +699,9 @@ const explorerHTML = `<!DOCTYPE html>
         fetchJSON("/staking/unbonding").catch(function() { return { unbonding: [] }; }),
         fetchJSON("/staking/rewards").catch(function() { return { rewards: [], total_accrued: 0 }; }),
         fetchJSON("/webhooks/status").catch(function() { return { enabled: false, targets: [], total_delivered: 0, total_failed: 0, total_dropped: 0 }; }),
-        fetchJSON("/policies").catch(function() { return { policies: [] }; })
+        fetchJSON("/policies").catch(function() { return { policies: [] }; }),
+        fetchJSON("/modules").catch(function() { return { modules: [] }; }),
+        fetchJSON("/modules/invariants").catch(function() { return { healthy: false, checked_at_height: 0, checks: [] }; })
       ]);
 
       var st = results[0] || {};
@@ -1001,6 +1014,7 @@ const explorerHTML = `<!DOCTYPE html>
 
       renderMetrics();
       renderWebhooks(results[24] || {});
+      renderModulesAndInvariants(results[26] || {}, results[27] || {});
     } catch (err) {
       banner.style.display = "block";
       banner.textContent = "RPC refresh error: " + (err && err.message ? err.message : String(err));
@@ -1024,6 +1038,39 @@ const explorerHTML = `<!DOCTYPE html>
       badge.className = "badge badge-red";
       badge.textContent = "VERIFY ERR";
     }
+  }
+
+  function renderModulesAndInvariants(modsResp, invResp) {
+    var mods = (modsResp && modsResp.modules) ? modsResp.modules : [];
+    var inv = invResp || {};
+    var checks = inv.checks || [];
+    var passed = 0;
+    for (var i = 0; i < checks.length; i++) {
+      if (checks[i] && checks[i].passed) passed++;
+    }
+    var badge = document.getElementById("invariants-badge");
+    if (badge) {
+      var ok = !!inv.healthy;
+      badge.className = "badge " + (ok ? "badge-green" : "badge-red");
+      badge.textContent = ok ? ("Healthy (" + passed + "/" + checks.length + " checks)") : ("Unhealthy (" + passed + "/" + checks.length + ")");
+    }
+    renderKV("invariants-kv", [
+      ["Invariant Status", inv.healthy ? "healthy" : "unhealthy"],
+      ["Checked At Height", fmtNum(inv.checked_at_height || 0)],
+      ["Modules Registered", fmtNum(mods.length)],
+      ["Checks Passed", passed + " / " + checks.length]
+    ]);
+    renderTable("tbl-modules", ["Module", "Version", "Tx Types", "State Counts", "Description"], mods.map(function(m) {
+      var counts = m.state_counts || {};
+      var countParts = Object.keys(counts).sort().map(function(k) { return k + "=" + counts[k]; });
+      return [
+        makeBadge(m.name || "-", "blue"),
+        { mono: true, text: m.version || "-" },
+        { mono: true, text: (m.tx_types || []).join(", ") || "-" },
+        { mono: true, text: countParts.join(", ") || "-" },
+        m.description || "-"
+      ];
+    }), "No modules reported");
   }
 
   function renderWebhooks(resp) {

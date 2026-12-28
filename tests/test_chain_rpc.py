@@ -177,6 +177,18 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
         if parsed.path == "/registry/releases":
             self._send(200, {"releases": [{"key": "svc-1@v1.0.0", "service_id": "svc-1", "status": "active"}]})
             return
+        if parsed.path == "/modules":
+            self._send(200, {"modules": [{"name": "bank", "version": "2.0", "tx_types": ["transfer"], "state_counts": {"accounts": 2}}]})
+            return
+        if parsed.path == "/modules/invariants":
+            self._send(200, {"healthy": True, "checked_at_height": 7, "checks": [{"module": "bank", "name": "valid_account_addresses", "passed": True}]})
+            return
+        if parsed.path == "/registry/summary":
+            self._send(200, {"services": [{"service_id": "svc-1", "name": "Core", "status": "active", "releases_count": 1, "latest_release": "v1.0.0", "attestations": {"total": 1, "passed": 1, "failed": 0, "appealed": 0}, "open_findings": 0, "compliant": True, "policy_violations": []}]})
+            return
+        if parsed.path == "/audit/bundle":
+            self._send(200, {"schema_version": "2.0", "chain_id": "0ai-assurance-1", "height": 7, "bundle_hash": "abcd" * 16, "invariants": {"healthy": True, "checked_at_height": 7, "checks": []}})
+            return
         if parsed.path == "/policies":
             self._send(
                 200,
@@ -494,6 +506,22 @@ class MerkleProofTests(unittest.TestCase):
         self.assertEqual(bad["violations"][0]["code"], "open_critical_cvd")
         with self.assertRaises(ValueError):
             client.evaluate_policy("  ")
+
+    def test_v2_modules_registry_audit_endpoints(self) -> None:
+        client = ChainRPCClient(self.base_url)
+        mods = client.get_modules()["modules"]
+        self.assertEqual(mods[0]["name"], "bank")
+        self.assertEqual(mods[0]["version"], "2.0")
+        inv = client.get_module_invariants()
+        self.assertTrue(inv["healthy"])
+        self.assertEqual(inv["checked_at_height"], 7)
+        summary = client.get_registry_summary()["services"]
+        self.assertEqual(summary[0]["service_id"], "svc-1")
+        self.assertTrue(summary[0]["compliant"])
+        bundle = client.get_audit_bundle()
+        self.assertEqual(bundle["schema_version"], "2.0")
+        self.assertEqual(bundle["height"], 7)
+        self.assertTrue(bundle["invariants"]["healthy"])
 
 
 class WebhookSignatureTests(unittest.TestCase):
