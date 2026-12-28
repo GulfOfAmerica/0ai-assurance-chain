@@ -76,9 +76,67 @@ func runConfig(args []string) error {
 
 func runGenesis(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: 0aid genesis <validate> [flags]")
+		return errors.New("usage: 0aid genesis <init|validate> [flags]")
 	}
 	switch args[0] {
+	case "init":
+		fs := flag.NewFlagSet("genesis init", flag.ContinueOnError)
+		chainID := fs.String("chain-id", "", "chain ID (defaults to profile default)")
+		validators := fs.Int("validators", 4, "number of validators to initialize (1..21)")
+		profile := fs.String("profile", chain.ProfileTestnet, "validator config profile: dev, testnet, or mainnet")
+		outDir := fs.String("out-dir", "", "output directory for genesis.json, val-1..val-N, and manifest.json")
+		baseRPCPort := fs.Int("base-rpc-port", 26657, "base localhost RPC port (increments by 1000 per validator)")
+		baseP2PPort := fs.Int("base-p2p-port", 26656, "base localhost P2P port (increments by 1000 per validator)")
+		baseMetricsPort := fs.Int("base-metrics-port", 26660, "base localhost metrics port (increments by 1000 per validator)")
+		initialBalance := fs.Uint64("initial-balance", chain.DefaultInitialBalance, "initial balance per validator in base denom")
+		genesisTime := fs.String("genesis-time", "", "optional RFC3339 genesis timestamp (deterministic default when seed is provided)")
+		seedEnv := fs.String("seed-env", "", "optional environment variable holding deterministic master seed")
+		seedFile := fs.String("seed-file", "", "optional file path holding deterministic master seed")
+		sealPassEnv := fs.String("seal-passphrase-env", "", "optional environment variable holding passphrase to seal validator keys")
+		sealPassFile := fs.String("seal-passphrase-file", "", "optional file path holding passphrase to seal validator keys")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if strings.TrimSpace(*outDir) == "" {
+			return errors.New("genesis init requires --out-dir <dir>")
+		}
+
+		var seed []byte
+		if strings.TrimSpace(*seedEnv) != "" || strings.TrimSpace(*seedFile) != "" {
+			var err error
+			seed, err = chain.ReadSecretFromEnvOrFile(*seedEnv, *seedFile, "genesis init master seed")
+			if err != nil {
+				return err
+			}
+		}
+
+		var sealPass []byte
+		if strings.TrimSpace(*sealPassEnv) != "" || strings.TrimSpace(*sealPassFile) != "" {
+			var err error
+			sealPass, err = chain.ReadSecretFromEnvOrFile(*sealPassEnv, *sealPassFile, "genesis init seal passphrase")
+			if err != nil {
+				return err
+			}
+		}
+
+		manifest, err := chain.InitGenesisNetwork(chain.GenesisInitOptions{
+			ChainID:         strings.TrimSpace(*chainID),
+			Validators:      *validators,
+			Profile:         strings.TrimSpace(*profile),
+			OutDir:          strings.TrimSpace(*outDir),
+			BaseRPCPort:     *baseRPCPort,
+			BaseP2PPort:     *baseP2PPort,
+			BaseMetricsPort: *baseMetricsPort,
+			InitialBalance:  *initialBalance,
+			GenesisTime:     strings.TrimSpace(*genesisTime),
+			Seed:            seed,
+			SealPassphrase:  sealPass,
+		})
+		if err != nil {
+			return err
+		}
+		return printJSON(manifest)
+
 	case "validate":
 		fs := flag.NewFlagSet("genesis validate", flag.ContinueOnError)
 		file := fs.String("file", "", "genesis JSON file to validate")
@@ -99,6 +157,6 @@ func runGenesis(args []string) error {
 		})
 
 	default:
-		return errors.New("usage: 0aid genesis <validate> [flags]")
+		return errors.New("usage: 0aid genesis <init|validate> [flags]")
 	}
 }

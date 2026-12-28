@@ -278,6 +278,7 @@ const explorerHTML = `<!DOCTYPE html>
     <span class="brand-dot"></span>
     <span>0AI Assurance Chain Explorer</span>
     <span id="hdr-chain-id" class="badge badge-blue">loading...</span>
+    <span id="hdr-version" class="badge" title="Node release version" style="display:none"></span>
     <span id="hdr-status" class="badge badge-green">ACTIVE</span>
     <span id="sse-badge" class="badge" title="Live Server-Sent Events stream">SSE: connecting</span>
   </div>
@@ -730,6 +731,16 @@ const explorerHTML = `<!DOCTYPE html>
       state.denom = denom;
 
       document.getElementById("hdr-chain-id").textContent = st.chain_id || "-";
+      var hdrVer = document.getElementById("hdr-version");
+      if (hdrVer) {
+        if (st.version) {
+          hdrVer.textContent = (st.commit && st.commit !== "unknown") ? (st.version + " (" + st.commit + ")") : st.version;
+          hdrVer.title = "Version: " + st.version + (st.commit ? " | Commit: " + st.commit : "");
+          hdrVer.style.display = "inline-flex";
+        } else {
+          hdrVer.style.display = "none";
+        }
+      }
       var hdrStatus = document.getElementById("hdr-status");
       hdrStatus.textContent = paused ? "PAUSED" : "ACTIVE";
       hdrStatus.className = "badge " + (paused ? "badge-amber" : "badge-green");

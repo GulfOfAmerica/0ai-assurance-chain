@@ -24,6 +24,8 @@ type TxLocation struct {
 
 // NodeStatus summarizes live node, P2P, and BFT consensus state for RPC and CLI queries.
 type NodeStatus struct {
+	Version           string `json:"version,omitempty"`
+	Commit            string `json:"commit,omitempty"`
 	ChainID           string `json:"chain_id"`
 	BaseDenom         string `json:"base_denom"`
 	GenesisHash       string `json:"genesis_hash"`
@@ -86,7 +88,14 @@ type Node struct {
 
 // OpenNode opens and verifies an initialized chain directory and constructs a runnable Node.
 func OpenNode(home string) (*Node, error) {
-	store, state, blocks, proposer, err := OpenStore(home)
+	return OpenNodeWithKey(home, nil)
+}
+
+// OpenNodeWithKey opens a chain store using an in-memory KeyPair (e.g. unsealed from an AES-256-GCM
+// sealed key file) without requiring a plaintext node_key.json on disk. When key is nil, it falls
+// back to loading node_key.json from home.
+func OpenNodeWithKey(home string, key *KeyPair) (*Node, error) {
+	store, state, blocks, proposer, err := OpenStoreWithKey(home, key)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +145,10 @@ func (n *Node) Status() (NodeStatus, error) {
 	quorumPower := QuorumVotingPower(totalPower)
 	nextProp, _ := SelectProposer(n.state.Validators, n.state.Height+1, n.round)
 
+	ver, cmt := GetBuildInfo()
 	return NodeStatus{
+		Version:           ver,
+		Commit:            cmt,
 		ChainID:           n.state.ChainID,
 		BaseDenom:         n.state.BaseDenom,
 		GenesisHash:       n.genesisHash,

@@ -37,7 +37,7 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
         qs = parse_qs(parsed.query)
         routes = {
             "/health": {"ok": True, "chain_id": "0ai-assurance-1", "height": 5},
-            "/status": {"chain_id": "0ai-assurance-1", "height": 5, "state_root": "abc123"},
+            "/status": {"version": "v2.1.0", "commit": "abc123def456", "chain_id": "0ai-assurance-1", "height": 5, "state_root": "abc123"},
             "/params": {"paused": False, "proposal_bond": 10000000, "treasury_balance": 99000000000},
             "/consensus": {"total_voting_power": 100, "quorum_voting_power": 67},
             "/validators": {"validators": [{"id": "val-1", "voting_power": 20}]},
@@ -522,6 +522,12 @@ class MerkleProofTests(unittest.TestCase):
         self.assertEqual(bundle["schema_version"], "2.0")
         self.assertEqual(bundle["height"], 7)
         self.assertTrue(bundle["invariants"]["healthy"])
+        st = client.status()
+        self.assertEqual(st["version"], "v2.1.0")
+        self.assertEqual(st["commit"], "abc123def456")
+        rep = client.readiness()
+        self.assertEqual(rep["version"], "v2.1.0")
+        self.assertEqual(rep["commit"], "abc123def456")
 
 
 class WebhookSignatureTests(unittest.TestCase):

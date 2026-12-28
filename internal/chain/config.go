@@ -34,8 +34,18 @@ type ValidatorNodeConfig struct {
 	Peers                  []string `json:"peers"`
 	RateLimitRPS           float64  `json:"rate_limit_rps"`
 	SnapshotIntervalBlocks uint64   `json:"snapshot_interval_blocks"`
+	Home                   string   `json:"home,omitempty"`
 	WebhooksConfig         string   `json:"webhooks_config,omitempty"`
 	SealedKeyPath          string   `json:"sealed_key_path,omitempty"`
+	SealedKeyFile          string   `json:"sealed_key_file,omitempty"`
+}
+
+// EffectiveSealedKeyPath returns the configured sealed key path from either sealed_key_file or sealed_key_path.
+func (c ValidatorNodeConfig) EffectiveSealedKeyPath() string {
+	if s := strings.TrimSpace(c.SealedKeyFile); s != "" {
+		return s
+	}
+	return strings.TrimSpace(c.SealedKeyPath)
 }
 
 // DefaultValidatorValidatorNodeConfig returns a validated v2.0 ValidatorNodeConfig template for dev, testnet, or mainnet.
@@ -159,8 +169,8 @@ func ValidateValidatorValidatorNodeConfig(cfg ValidatorNodeConfig) error {
 		if cfg.RateLimitRPS <= 0 {
 			return errors.New("mainnet profile requires rate_limit_rps > 0")
 		}
-		if strings.TrimSpace(cfg.SealedKeyPath) == "" {
-			return errors.New("mainnet profile requires sealed_key_path")
+		if cfg.EffectiveSealedKeyPath() == "" {
+			return errors.New("mainnet profile requires sealed_key_path or sealed_key_file")
 		}
 	}
 	return nil
@@ -288,4 +298,293 @@ func ValidateGenesisFile(path string) error {
 		return fmt.Errorf("parse genesis file: %w", err)
 	}
 	return ValidateGenesisConfig(gen)
+}
+
+// DeterministicGenesisTime is used when initializing a deterministic genesis network without an explicit timestamp.
+const DeterministicGenesisTime = "2026-01-01T00:00:00Z"
+
+// GenesisInitOptions configures one-command multi-validator network initialization.
+type GenesisInitOptions struct {
+	ChainID         string
+	Validators      int
+	Profile         string
+	OutDir          string
+	BaseRPCPort     int
+	BaseP2PPort     int
+	BaseMetricsPort int
+	InitialBalance  uint64
+	GenesisTime     string
+	Seed            []byte
+	SealPassphrase  []byte
+}
+
+// GenesisInitValidatorSpec describes a single initialized validator in a genesis network manifest.
+type GenesisInitValidatorSpec struct {
+	ID            string   `json:"id"`
+	Moniker       string   `json:"moniker"`
+	Address       string   `json:"address"`
+	PubKey        string   `json:"pub_key"`
+	VotingPower   uint64   `json:"voting_power"`
+	Home          string   `json:"home"`
+	ConfigFile    string   `json:"config_file"`
+	KeyFile       string   `json:"key_file"`
+	Sealed        bool     `json:"sealed"`
+	RPCAddr       string   `json:"rpc_addr"`
+	P2PListen     string   `json:"p2p_listen"`
+	P2PURL        string   `json:"p2p_url"`
+	MetricsListen string   `json:"metrics_listen"`
+	Peers         []string `json:"peers"`
+}
+
+// GenesisInitManifest is the summary manifest written to <out-dir>/manifest.json by InitGenesisNetwork.
+type GenesisInitManifest struct {
+	SchemaVersion     string                     `json:"schema_version"`
+	ChainID           string                     `json:"chain_id"`
+	Profile           string                     `json:"profile"`
+	BaseDenom         string                     `json:"base_denom"`
+	GenesisTime       string                     `json:"genesis_time"`
+	GenesisFile       string                     `json:"genesis_file"`
+	GenesisHash       string                     `json:"genesis_hash"`
+	StateRoot         string                     `json:"state_root"`
+	Deterministic     bool                       `json:"deterministic"`
+	SealedKeys        bool                       `json:"sealed_keys"`
+	TotalVotingPower  uint64                     `json:"total_voting_power"`
+	QuorumVotingPower uint64                     `json:"quorum_voting_power"`
+	Validators        []GenesisInitValidatorSpec `json:"validators"`
+}
+
+// InitGenesisNetwork creates a validated multi-validator genesis.json, per-validator home directories
+// with shared block 0, keys (plaintext or AES-256-GCM sealed), pre-wired v2.0 validator.json configs,
+// and a summary manifest.json.
+func InitGenesisNetwork(opts GenesisInitOptions) (GenesisInitManifest, error) {
+	if strings.TrimSpace(opts.OutDir) == "" {
+		return GenesisInitManifest{}, errors.New("out_dir is required")
+	}
+	if opts.Validators < 1 || opts.Validators > 21 {
+		return GenesisInitManifest{}, errors.New("validators must be between 1 and 21")
+	}
+	profile := strings.ToLower(strings.TrimSpace(opts.Profile))
+	if profile == "" {
+		profile = ProfileTestnet
+	}
+	templateCfg, err := DefaultValidatorValidatorNodeConfig(profile)
+	if err != nil {
+		return GenesisInitManifest{}, err
+	}
+
+	chainID := strings.TrimSpace(opts.ChainID)
+	if chainID == "" {
+		chainID = templateCfg.ChainID
+	}
+	baseRPC := opts.BaseRPCPort
+	if baseRPC <= 0 {
+		baseRPC = 26657
+	}
+	baseP2P := opts.BaseP2PPort
+	if baseP2P <= 0 {
+		baseP2P = 26656
+	}
+	baseMetrics := opts.BaseMetricsPort
+	if baseMetrics <= 0 {
+		baseMetrics = 26660
+	}
+	initialBalance := opts.InitialBalance
+	if initialBalance == 0 {
+		initialBalance = DefaultInitialBalance
+	}
+
+	deterministic := len(opts.Seed) > 0
+	sealedKeys := len(opts.SealPassphrase) > 0
+
+	genesisTime := strings.TrimSpace(opts.GenesisTime)
+	if genesisTime == "" {
+		if deterministic {
+			genesisTime = DeterministicGenesisTime
+		} else {
+			genesisTime = time.Now().UTC().Format(time.RFC3339)
+		}
+	} else if _, err := time.Parse(time.RFC3339, genesisTime); err != nil {
+		return GenesisInitManifest{}, fmt.Errorf("invalid genesis_time %q (expected RFC3339): %w", genesisTime, err)
+	}
+
+	cleanOut := filepath.Clean(opts.OutDir)
+	if err := os.MkdirAll(cleanOut, 0o755); err != nil {
+		return GenesisInitManifest{}, fmt.Errorf("create output directory: %w", err)
+	}
+
+	keys := make([]KeyPair, opts.Validators)
+	validators := make([]Validator, opts.Validators)
+	accounts := make([]GenesisAccount, 0, opts.Validators+1)
+	accounts = append(accounts, GenesisAccount{
+		Address: TreasuryAddress,
+		Balance: 100_000_000_000,
+	})
+
+	var totalPower uint64
+	for i := 0; i < opts.Validators; i++ {
+		id := fmt.Sprintf("val-%d", i+1)
+		moniker := fmt.Sprintf("validator-%d", i+1)
+		var kp KeyPair
+		if deterministic {
+			path := fmt.Sprintf("m/0ai/%s/validator/%d", chainID, i+1)
+			kp, err = DeriveDeterministicKeyPair(opts.Seed, path, moniker)
+		} else {
+			kp, err = GenerateKeyPair(moniker)
+		}
+		if err != nil {
+			return GenesisInitManifest{}, fmt.Errorf("create key for %s: %w", id, err)
+		}
+		keys[i] = kp
+		power := uint64(10)
+		totalPower += power
+
+		validators[i] = Validator{
+			ID:          id,
+			Moniker:     moniker,
+			Address:     kp.Address,
+			PubKey:      kp.PubKeyHex(),
+			VotingPower: power,
+			SelfBond:    DefaultMinSelfBond,
+			Active:      true,
+		}
+		accounts = append(accounts, GenesisAccount{
+			Address: kp.Address,
+			Balance: initialBalance,
+		})
+	}
+
+	genesis := GenesisConfig{
+		ChainID:             chainID,
+		GenesisTime:         genesisTime,
+		BaseDenom:           DefaultBaseDenom,
+		DisplayDenom:        DefaultDisplayDenom,
+		ProposalBond:        DefaultProposalBond,
+		MinSelfBond:    DefaultMinSelfBond,
+		MinAuditorBond: DefaultMinAuditorBond,
+		Accounts:            accounts,
+		Validators:          validators,
+	}
+	if err := ValidateGenesisConfig(genesis); err != nil {
+		return GenesisInitManifest{}, fmt.Errorf("generated genesis failed validation: %w", err)
+	}
+
+	genesisFile := filepath.Join(cleanOut, genesisFileName)
+	if err := writeJSONAtomic(genesisFile, genesis, 0o644); err != nil {
+		return GenesisInitManifest{}, fmt.Errorf("write root genesis.json: %w", err)
+	}
+
+	state, err := NewStateFromGenesis(genesis)
+	if err != nil {
+		return GenesisInitManifest{}, err
+	}
+	stateRoot, err := state.StateRoot()
+	if err != nil {
+		return GenesisInitManifest{}, err
+	}
+	genesisBlock := Block{
+		Header: BlockHeader{
+			Height:    0,
+			ChainID:   genesis.ChainID,
+			Timestamp: genesis.GenesisTime,
+			PrevHash:  ZeroHash,
+			StateRoot: stateRoot,
+		},
+		Transactions: []Transaction{},
+	}
+	if err := genesisBlock.Sign(keys[0]); err != nil {
+		return GenesisInitManifest{}, fmt.Errorf("sign shared genesis block: %w", err)
+	}
+
+	p2pURLs := make([]string, opts.Validators)
+	for i := 0; i < opts.Validators; i++ {
+		p2pURLs[i] = fmt.Sprintf("http://127.0.0.1:%d", baseP2P+i*1000)
+	}
+
+	specs := make([]GenesisInitValidatorSpec, opts.Validators)
+	for i := 0; i < opts.Validators; i++ {
+		v := validators[i]
+		valHome := filepath.Join(cleanOut, v.ID)
+		rpcAddr := fmt.Sprintf("127.0.0.1:%d", baseRPC+i*1000)
+		p2pListen := fmt.Sprintf("127.0.0.1:%d", baseP2P+i*1000)
+		metricsListen := fmt.Sprintf("127.0.0.1:%d", baseMetrics+i*1000)
+		peers := make([]string, 0, opts.Validators-1)
+		for j, u := range p2pURLs {
+			if j != i {
+				peers = append(peers, u)
+			}
+		}
+
+		var keyFile string
+		if sealedKeys {
+			sealed, err := SealKeyPair(keys[i], opts.SealPassphrase)
+			if err != nil {
+				return GenesisInitManifest{}, fmt.Errorf("seal key for %s: %w", v.ID, err)
+			}
+			_, _, keyFile, err = InitStoreWithGenesisBlockSealed(valHome, genesis, genesisBlock, sealed)
+			if err != nil {
+				return GenesisInitManifest{}, fmt.Errorf("init sealed store for %s: %w", v.ID, err)
+			}
+		} else {
+			st, _, err := InitStoreWithGenesisBlock(valHome, genesis, genesisBlock, keys[i])
+			if err != nil {
+				return GenesisInitManifest{}, fmt.Errorf("init store for %s: %w", v.ID, err)
+			}
+			keyFile = st.NodeKeyPath()
+		}
+
+		nodeCfg := templateCfg
+		nodeCfg.ChainID = chainID
+		nodeCfg.Home = valHome
+		nodeCfg.RPCAddr = rpcAddr
+		nodeCfg.P2PListen = p2pListen
+		nodeCfg.P2PURL = p2pURLs[i]
+		nodeCfg.MetricsListen = metricsListen
+		nodeCfg.Peers = peers
+		if sealedKeys {
+			nodeCfg.SealedKeyPath = "node_key.sealed.json"
+			nodeCfg.SealedKeyFile = "node_key.sealed.json"
+		}
+		configFile := filepath.Join(valHome, "validator.json")
+		if err := SaveValidatorValidatorNodeConfig(configFile, nodeCfg); err != nil {
+			return GenesisInitManifest{}, fmt.Errorf("write validator config for %s: %w", v.ID, err)
+		}
+
+		specs[i] = GenesisInitValidatorSpec{
+			ID:            v.ID,
+			Moniker:       v.Moniker,
+			Address:       v.Address,
+			PubKey:        v.PubKey,
+			VotingPower:   v.VotingPower,
+			Home:          valHome,
+			ConfigFile:    configFile,
+			KeyFile:       keyFile,
+			Sealed:        sealedKeys,
+			RPCAddr:       rpcAddr,
+			P2PListen:     p2pListen,
+			P2PURL:        p2pURLs[i],
+			MetricsListen: metricsListen,
+			Peers:         peers,
+		}
+	}
+
+	manifest := GenesisInitManifest{
+		SchemaVersion:     ValidatorValidatorNodeConfigVersion,
+		ChainID:           chainID,
+		Profile:           profile,
+		BaseDenom:         genesis.BaseDenom,
+		GenesisTime:       genesisTime,
+		GenesisFile:       genesisFile,
+		GenesisHash:       genesisBlock.Hash,
+		StateRoot:         stateRoot,
+		Deterministic:     deterministic,
+		SealedKeys:        sealedKeys,
+		TotalVotingPower:  totalPower,
+		QuorumVotingPower: QuorumVotingPower(totalPower),
+		Validators:        specs,
+	}
+	manifestPath := filepath.Join(cleanOut, "manifest.json")
+	if err := writeJSONAtomic(manifestPath, manifest, 0o644); err != nil {
+		return GenesisInitManifest{}, fmt.Errorf("write manifest.json: %w", err)
+	}
+	return manifest, nil
 }

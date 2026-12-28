@@ -131,11 +131,64 @@ func InitStoreWithGenesisBlock(home string, genesis GenesisConfig, genesisBlock 
 
 // OpenStore loads an existing chain directory, cryptographically replays and verifies every block,
 // and returns the verified Store, ChainState, Blocks, and node KeyPair.
-func OpenStore(home string) (*Store, *ChainState, []Block, KeyPair, error) {
+// InitStoreWithGenesisBlockSealed initializes a validator's chain directory using a pre-signed
+// shared genesis block 0 and saves an AES-256-GCM sealed key (node_key.sealed.json) without ever
+// writing a plaintext node_key.json to disk.
+func InitStoreWithGenesisBlockSealed(home string, genesis GenesisConfig, genesisBlock Block, sealed SealedKeyFile) (*Store, *ChainState, string, error) {
 	st := NewStore(home)
-	kp, err := LoadKeyFile(st.NodeKeyPath())
+	if _, err := os.Stat(st.GenesisPath()); err == nil {
+		return nil, nil, "", fmt.Errorf("chain home %s is already initialized (%s exists)", st.Home, genesisFileName)
+	}
+	if err := os.MkdirAll(st.Home, 0o755); err != nil {
+		return nil, nil, "", fmt.Errorf("create chain home: %w", err)
+	}
+	if err := genesisBlock.VerifyIntegrity(); err != nil {
+		return nil, nil, "", fmt.Errorf("invalid shared genesis block: %w", err)
+	}
+	state, err := NewStateFromGenesis(genesis)
 	if err != nil {
-		return nil, nil, nil, KeyPair{}, fmt.Errorf("load node key: %w", err)
+		return nil, nil, "", err
+	}
+	stateRoot, err := state.StateRoot()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if genesisBlock.Header.Height != 0 || genesisBlock.Header.PrevHash != ZeroHash || genesisBlock.Header.StateRoot != stateRoot {
+		return nil, nil, "", errors.New("shared genesis block header does not match genesis state")
+	}
+	state.Height = 0
+	state.LastBlockHash = genesisBlock.Hash
+
+	sealedPath := filepath.Join(st.Home, "node_key.sealed.json")
+	if err := SaveSealedKeyFile(sealedPath, sealed); err != nil {
+		return nil, nil, "", err
+	}
+	if err := writeJSONAtomic(st.GenesisPath(), genesis, 0o644); err != nil {
+		return nil, nil, "", err
+	}
+	if err := st.AppendBlock(genesisBlock, state); err != nil {
+		return nil, nil, "", err
+	}
+	return st, state, sealedPath, nil
+}
+
+func OpenStore(home string) (*Store, *ChainState, []Block, KeyPair, error) {
+	return OpenStoreWithKey(home, nil)
+}
+
+// OpenStoreWithKey opens a chain store, using the supplied in-memory KeyPair when non-nil
+// (avoiding any plaintext node_key.json read) or loading node_key.json from disk when nil.
+func OpenStoreWithKey(home string, key *KeyPair) (*Store, *ChainState, []Block, KeyPair, error) {
+	st := NewStore(home)
+	var kp KeyPair
+	if key != nil {
+		kp = *key
+	} else {
+		var err error
+		kp, err = LoadKeyFile(st.NodeKeyPath())
+		if err != nil {
+			return nil, nil, nil, KeyPair{}, fmt.Errorf("load node key: %w", err)
+		}
 	}
 	state, blocks, _, err := ReplayAndVerify(st.Home)
 	if err != nil {

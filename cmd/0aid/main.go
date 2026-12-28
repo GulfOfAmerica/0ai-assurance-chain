@@ -9,10 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/0ai-Cyberviser/0ai-assurance-network/internal/chain"
 	"github.com/0ai-Cyberviser/0ai-assurance-network/internal/project"
 )
 
-const version = "0.1.0-dev"
+var (
+	version = "0.1.0-dev"
+	commit  = "unknown"
+)
 const checkpointSignerPolicyPath = "config/governance/checkpoint-signers.json"
 
 func main() {
@@ -23,13 +27,25 @@ func main() {
 }
 
 func run(args []string) error {
+	chain.SetBuildInfo(version, commit)
 	if len(args) == 0 {
 		return usageError()
 	}
 
 	switch args[0] {
 	case "version":
-		fmt.Printf("0aid %s\n", version)
+		fs := flag.NewFlagSet("version", flag.ContinueOnError)
+		asJSON := fs.Bool("json", false, "output version and commit as JSON")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *asJSON {
+			return printJSON(map[string]any{
+				"version": version,
+				"commit":  commit,
+			})
+		}
+		fmt.Printf("0aid %s (%s)\n", version, commit)
 		return nil
 	case "module-map":
 		return printJSON(project.ModuleMap())

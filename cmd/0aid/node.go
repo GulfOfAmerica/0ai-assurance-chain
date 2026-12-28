@@ -132,30 +132,15 @@ func runNode(args []string) error {
 		})
 
 	case "start":
-		fs := flag.NewFlagSet("node start", flag.ContinueOnError)
-		home := fs.String("home", "", "chain data directory")
-		rpcAddr := fs.String("rpc-addr", "127.0.0.1:26657", "HTTP JSON-RPC listen address")
-		p2pListen := fs.String("p2p-listen", "", "optional dedicated HTTP P2P listen address (defaults to sharing --rpc-addr)")
-		metricsListen := fs.String("metrics-listen", "", "optional dedicated Prometheus /metrics listen address (e.g. 127.0.0.1:26660)")
-		p2pURL := fs.String("p2p-url", "", "advertised P2P URL (defaults to http://<p2p-listen> or http://<rpc-addr>)")
-		peersCSV := fs.String("peers", "", "comma-separated persistent peer P2P URLs")
-		seedsCSV := fs.String("seeds", "", "comma-separated seed node P2P URLs")
-		blockTime := fs.Duration("block-time", 2*time.Second, "block production interval (0 for on-demand only)")
-		webhookURL := fs.String("webhook-url", "", "optional webhook alert receiver URL (http:// or https://)")
-		webhookSecret := fs.String("webhook-secret", "", "optional HMAC-SHA256 signing secret for --webhook-url")
-		webhookEvents := fs.String("webhook-events", "", "comma-separated events for --webhook-url (default: all events)")
-		webhooksConfig := fs.String("webhooks-config", "", "optional webhooks JSON config file (defaults to <home>/webhooks.json when present)")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		if strings.TrimSpace(*home) == "" {
-			return errors.New("node start requires --home")
-		}
-		node, err := chain.OpenNode(*home)
+		resolved, err := resolveNodeStartOptions(args[1:])
 		if err != nil {
 			return err
 		}
-		if err := configureNodeWebhooks(node, *webhooksConfig, *webhookURL, *webhookSecret, *webhookEvents); err != nil {
+		node, err := openNodeForStart(resolved)
+		if err != nil {
+			return err
+		}
+		if err := configureNodeWebhooks(node, resolved.WebhooksConfig, resolved.WebhookURL, resolved.WebhookSecret, resolved.WebhookEvents); err != nil {
 			node.CloseWebhooks()
 			return err
 		}
@@ -163,24 +148,16 @@ func runNode(args []string) error {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 
-		return node.ServeWithOptions(ctx, chain.ServeOptions{
-			RPCAddr:     *rpcAddr,
-			P2PAddr:     *p2pListen,
-			MetricsAddr: *metricsListen,
-			P2PURL:      *p2pURL,
-			Peers:       splitCSV(*peersCSV),
-			Seeds:       splitCSV(*seedsCSV),
-			BlockTime:   *blockTime,
-			OnListen: func(rAddr net.Addr, pAddr net.Addr) {
-				st, _ := node.Status()
-				p2pInfo := "shared"
-				if pAddr != nil {
-					p2pInfo = "http://" + pAddr.String()
-				}
-				fmt.Fprintf(os.Stderr, "0aid node started: chain_id=%s height=%d rpc=http://%s p2p=%s proposer=%s quorum=%d/%d\n",
-					st.ChainID, st.Height, rAddr.String(), p2pInfo, st.Proposer, st.QuorumVotingPower, st.TotalVotingPower)
-			},
-		})
+		resolved.Serve.OnListen = func(rAddr net.Addr, pAddr net.Addr) {
+			st, _ := node.Status()
+			p2pInfo := "shared"
+			if pAddr != nil {
+				p2pInfo = "http://" + pAddr.String()
+			}
+			fmt.Fprintf(os.Stderr, "0aid node started: chain_id=%s height=%d rpc=http://%s p2p=%s proposer=%s quorum=%d/%d\n",
+				st.ChainID, st.Height, rAddr.String(), p2pInfo, st.Proposer, st.QuorumVotingPower, st.TotalVotingPower)
+		}
+		return node.ServeWithOptions(ctx, resolved.Serve)
 
 	case "status":
 		fs := flag.NewFlagSet("node status", flag.ContinueOnError)
@@ -918,4 +895,164 @@ func runExplorer(args []string) error {
 	case serveErr := <-errCh:
 		return serveErr
 	}
+}
+
+type resolvedNodeStart struct {
+	Home           string
+	ConfigPath     string
+	SealedKeyPath  string
+	PassphraseEnv  string
+	PassphraseFile string
+	WebhooksConfig string
+	WebhookURL     string
+	WebhookSecret  string
+	WebhookEvents  string
+	Serve          chain.ServeOptions
+}
+
+func resolveNodeStartOptions(args []string) (resolvedNodeStart, error) {
+	fs := flag.NewFlagSet("node start", flag.ContinueOnError)
+	configPath := fs.String("config", "", "optional v2.0 validator node config JSON file")
+	home := fs.String("home", "", "chain data directory")
+	rpcAddr := fs.String("rpc-addr", "127.0.0.1:26657", "HTTP JSON-RPC listen address")
+	p2pListen := fs.String("p2p-listen", "", "optional dedicated HTTP P2P listen address (defaults to sharing --rpc-addr)")
+	metricsListen := fs.String("metrics-listen", "", "optional dedicated Prometheus /metrics listen address (e.g. 127.0.0.1:26660)")
+	p2pURL := fs.String("p2p-url", "", "advertised P2P URL (defaults to http://<p2p-listen> or http://<rpc-addr>)")
+	peersCSV := fs.String("peers", "", "comma-separated persistent peer P2P URLs")
+	seedsCSV := fs.String("seeds", "", "comma-separated seed node P2P URLs")
+	blockTime := fs.Duration("block-time", 2*time.Second, "block production interval (0 for on-demand only)")
+	sealedKey := fs.String("sealed-key", "", "optional AES-256-GCM sealed validator key JSON file (unsealed in memory only)")
+	passEnv := fs.String("passphrase-env", "", "environment variable holding sealed key decryption passphrase")
+	passFile := fs.String("passphrase-file", "", "file path holding sealed key decryption passphrase")
+	webhookURL := fs.String("webhook-url", "", "optional webhook alert receiver URL (http:// or https://)")
+	webhookSecret := fs.String("webhook-secret", "", "optional HMAC-SHA256 signing secret for --webhook-url")
+	webhookEvents := fs.String("webhook-events", "", "comma-separated events for --webhook-url (default: all events)")
+	webhooksConfig := fs.String("webhooks-config", "", "optional webhooks JSON config file (defaults to <home>/webhooks.json when present)")
+	if err := fs.Parse(args); err != nil {
+		return resolvedNodeStart{}, err
+	}
+
+	explicit := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		explicit[f.Name] = true
+	})
+
+	out := resolvedNodeStart{
+		Home:           strings.TrimSpace(*home),
+		ConfigPath:     strings.TrimSpace(*configPath),
+		SealedKeyPath:  strings.TrimSpace(*sealedKey),
+		PassphraseEnv:  strings.TrimSpace(*passEnv),
+		PassphraseFile: strings.TrimSpace(*passFile),
+		WebhooksConfig: strings.TrimSpace(*webhooksConfig),
+		WebhookURL:     strings.TrimSpace(*webhookURL),
+		WebhookSecret:  strings.TrimSpace(*webhookSecret),
+		WebhookEvents:  strings.TrimSpace(*webhookEvents),
+		Serve: chain.ServeOptions{
+			RPCAddr:     strings.TrimSpace(*rpcAddr),
+			P2PAddr:     strings.TrimSpace(*p2pListen),
+			MetricsAddr: strings.TrimSpace(*metricsListen),
+			P2PURL:      strings.TrimSpace(*p2pURL),
+			Peers:       splitCSV(*peersCSV),
+			Seeds:       splitCSV(*seedsCSV),
+			BlockTime:   *blockTime,
+		},
+	}
+
+	var cfgSealedPath string
+	if out.ConfigPath != "" {
+		cfg, err := chain.LoadValidatorValidatorNodeConfig(out.ConfigPath)
+		if err != nil {
+			return resolvedNodeStart{}, fmt.Errorf("load --config: %w", err)
+		}
+		if !explicit["home"] && strings.TrimSpace(cfg.Home) != "" {
+			out.Home = strings.TrimSpace(cfg.Home)
+		}
+		if !explicit["rpc-addr"] {
+			out.Serve.RPCAddr = strings.TrimSpace(cfg.RPCAddr)
+		}
+		if !explicit["p2p-listen"] {
+			out.Serve.P2PAddr = strings.TrimSpace(cfg.P2PListen)
+		}
+		if !explicit["p2p-url"] {
+			out.Serve.P2PURL = strings.TrimSpace(cfg.P2PURL)
+		}
+		if !explicit["metrics-listen"] {
+			out.Serve.MetricsAddr = strings.TrimSpace(cfg.MetricsListen)
+		}
+		if !explicit["peers"] {
+			out.Serve.Peers = append([]string(nil), cfg.Peers...)
+		}
+		if !explicit["block-time"] {
+			dur, err := time.ParseDuration(strings.TrimSpace(cfg.BlockTime))
+			if err != nil {
+				return resolvedNodeStart{}, fmt.Errorf("parse config block_time: %w", err)
+			}
+			out.Serve.BlockTime = dur
+		}
+		if !explicit["webhooks-config"] && strings.TrimSpace(cfg.WebhooksConfig) != "" {
+			out.WebhooksConfig = strings.TrimSpace(cfg.WebhooksConfig)
+		}
+		cfgSealedPath = cfg.EffectiveSealedKeyPath()
+	}
+
+	if out.Home == "" {
+		return resolvedNodeStart{}, errors.New("node start requires --home (or home in --config)")
+	}
+
+	if !explicit["sealed-key"] && cfgSealedPath != "" {
+		resolvedPath := resolveRelativeKeyPath(cfgSealedPath, out.ConfigPath, out.Home)
+		hasPassphrase := out.PassphraseEnv != "" || out.PassphraseFile != ""
+		_, plainErr := os.Stat(chain.NewStore(out.Home).NodeKeyPath())
+		_, sealedErr := os.Stat(resolvedPath)
+		if hasPassphrase || (os.IsNotExist(plainErr) && sealedErr == nil) {
+			out.SealedKeyPath = resolvedPath
+		}
+	}
+
+	return out, nil
+}
+
+func resolveRelativeKeyPath(candidate, configPath, home string) string {
+	trimmed := strings.TrimSpace(candidate)
+	if trimmed == "" || filepath.IsAbs(trimmed) {
+		return trimmed
+	}
+	if _, err := os.Stat(trimmed); err == nil {
+		return filepath.Clean(trimmed)
+	}
+	if home != "" {
+		inHome := filepath.Join(home, trimmed)
+		if _, err := os.Stat(inHome); err == nil {
+			return filepath.Clean(inHome)
+		}
+	}
+	if configPath != "" {
+		inCfgDir := filepath.Join(filepath.Dir(configPath), trimmed)
+		if _, err := os.Stat(inCfgDir); err == nil {
+			return filepath.Clean(inCfgDir)
+		}
+	}
+	if home != "" {
+		return filepath.Clean(filepath.Join(home, trimmed))
+	}
+	return filepath.Clean(trimmed)
+}
+
+func openNodeForStart(resolved resolvedNodeStart) (*chain.Node, error) {
+	if strings.TrimSpace(resolved.SealedKeyPath) != "" {
+		passphrase, err := chain.ReadSecretFromEnvOrFile(resolved.PassphraseEnv, resolved.PassphraseFile, "node start sealed key passphrase")
+		if err != nil {
+			return nil, err
+		}
+		sf, err := chain.LoadSealedKeyFile(resolved.SealedKeyPath)
+		if err != nil {
+			return nil, err
+		}
+		kp, err := chain.UnsealKeyPair(sf, passphrase)
+		if err != nil {
+			return nil, err
+		}
+		return chain.OpenNodeWithKey(resolved.Home, &kp)
+	}
+	return chain.OpenNode(resolved.Home)
 }

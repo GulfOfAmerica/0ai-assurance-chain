@@ -22,13 +22,48 @@ func runAudit(args []string) error {
 		rpc := fs.String("rpc", "http://127.0.0.1:26657", "node RPC base URL")
 		out := fs.String("out", "", "optional output file path for audit bundle JSON")
 		verify := fs.Bool("verify", false, "verify bundle offline immediately after fetching")
+		signKey := fs.String("sign-key", "", "optional Ed25519 key JSON file to sign the audit bundle")
+		signSealedKey := fs.String("sign-sealed-key", "", "optional AES-256-GCM sealed key JSON file to sign the audit bundle")
+		passEnv := fs.String("passphrase-env", "", "environment variable holding decryption passphrase for --sign-sealed-key")
+		passFile := fs.String("passphrase-file", "", "file path holding decryption passphrase for --sign-sealed-key")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
+		if strings.TrimSpace(*signKey) != "" && strings.TrimSpace(*signSealedKey) != "" {
+			return errors.New("audit bundle accepts at most one of --sign-key or --sign-sealed-key")
+		}
+
 		var bundle chain.ExternalAuditBundle
 		if err := rpcGetJSON(strings.TrimSpace(*rpc), "/audit/bundle", &bundle); err != nil {
 			return err
 		}
+
+		if strings.TrimSpace(*signKey) != "" {
+			kp, err := chain.LoadKeyFile(*signKey)
+			if err != nil {
+				return err
+			}
+			if err := chain.SignExternalAuditBundle(&bundle, &kp); err != nil {
+				return err
+			}
+		} else if strings.TrimSpace(*signSealedKey) != "" {
+			passphrase, err := chain.ReadSecretFromEnvOrFile(*passEnv, *passFile, "audit bundle signing key passphrase")
+			if err != nil {
+				return err
+			}
+			sf, err := chain.LoadSealedKeyFile(*signSealedKey)
+			if err != nil {
+				return err
+			}
+			kp, err := chain.UnsealKeyPair(sf, passphrase)
+			if err != nil {
+				return err
+			}
+			if err := chain.SignExternalAuditBundle(&bundle, &kp); err != nil {
+				return err
+			}
+		}
+
 		if *verify {
 			if err := chain.VerifyExternalAuditBundle(bundle); err != nil {
 				_ = printJSON(map[string]any{
@@ -52,21 +87,27 @@ func runAudit(args []string) error {
 			if err := os.WriteFile(clean, encoded, 0o644); err != nil {
 				return fmt.Errorf("write audit bundle: %w", err)
 			}
-			return printJSON(map[string]any{
-				"written":     true,
-				"file":        clean,
-				"chain_id":    bundle.ChainID,
-				"height":      bundle.Height,
-				"bundle_hash": bundle.BundleHash,
-				"verified":    *verify,
-				"healthy":     bundle.Invariants.Healthy,
-			})
+			summary := map[string]any{
+				"written":        true,
+				"file":           clean,
+				"chain_id":       bundle.ChainID,
+				"height":         bundle.Height,
+				"bundle_hash":    bundle.BundleHash,
+				"verified":       *verify,
+				"healthy":        bundle.Invariants.Healthy,
+				"auditor_signed": strings.TrimSpace(bundle.AuditorSignature) != "",
+			}
+			if strings.TrimSpace(bundle.AuditorAddress) != "" {
+				summary["auditor_address"] = bundle.AuditorAddress
+			}
+			return printJSON(summary)
 		}
 		return printJSON(bundle)
 
 	case "verify":
 		fs := flag.NewFlagSet("audit verify", flag.ContinueOnError)
 		file := fs.String("file", "", "audit bundle JSON file to verify offline")
+		expectedAuditor := fs.String("expected-auditor", "", "optional expected auditor address (0ai1...) that must have signed the bundle")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -81,24 +122,31 @@ func runAudit(args []string) error {
 		if err := json.Unmarshal(raw, &bundle); err != nil {
 			return fmt.Errorf("decode audit bundle: %w", err)
 		}
-		if err := chain.VerifyExternalAuditBundle(bundle); err != nil {
+		signed := strings.TrimSpace(bundle.AuditorSignature) != ""
+		if err := chain.VerifyExternalAuditBundleWithAuditor(bundle, *expectedAuditor); err != nil {
 			_ = printJSON(map[string]any{
-				"verified":    false,
-				"bundle_hash": bundle.BundleHash,
-				"error":       err.Error(),
+				"verified":         false,
+				"bundle_hash":      bundle.BundleHash,
+				"auditor_signed":   signed,
+				"auditor_address":  bundle.AuditorAddress,
+				"auditor_verified": false,
+				"error":            err.Error(),
 			})
 			return fmt.Errorf("audit bundle verification failed: %w", err)
 		}
 		return printJSON(map[string]any{
-			"verified":        true,
-			"schema_version":  bundle.SchemaVersion,
-			"chain_id":        bundle.ChainID,
-			"height":          bundle.Height,
-			"bundle_hash":     bundle.BundleHash,
-			"checkpoint_hash": bundle.Checkpoint.CheckpointHash,
-			"healthy":         bundle.Invariants.Healthy,
-			"modules":         len(bundle.Modules),
-			"services":        len(bundle.RegistrySummary),
+			"verified":         true,
+			"schema_version":   bundle.SchemaVersion,
+			"chain_id":         bundle.ChainID,
+			"height":           bundle.Height,
+			"bundle_hash":      bundle.BundleHash,
+			"checkpoint_hash":  bundle.Checkpoint.CheckpointHash,
+			"healthy":          bundle.Invariants.Healthy,
+			"modules":          len(bundle.Modules),
+			"services":         len(bundle.RegistrySummary),
+			"auditor_signed":   signed,
+			"auditor_address":  bundle.AuditorAddress,
+			"auditor_verified": signed,
 		})
 
 	default:

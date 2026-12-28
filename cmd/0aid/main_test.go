@@ -63,7 +63,7 @@ func TestRunVersionPrintsVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("version returned error: %v", err)
 	}
-	if strings.TrimSpace(out) != "0aid "+version {
+	if strings.TrimSpace(out) != "0aid "+version+" ("+commit+")" {
 		t.Fatalf("unexpected version output %q", out)
 	}
 }

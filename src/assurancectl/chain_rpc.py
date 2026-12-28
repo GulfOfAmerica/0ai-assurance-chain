@@ -268,7 +268,7 @@ class ChainRPCClient:
             and not pr.get("paused", False)
             and cons.get("total_voting_power", 0) > 0
         )
-        return {
+        report: dict[str, Any] = {
             "ready": ready,
             "chain_id": st.get("chain_id"),
             "height": st.get("height"),
@@ -284,6 +284,11 @@ class ChainRPCClient:
             "open_appeals": len(appealed_atts),
             "treasury_balance": pr.get("treasury_balance", 0),
         }
+        if st.get("version"):
+            report["version"] = st.get("version")
+        if st.get("commit"):
+            report["commit"] = st.get("commit")
+        return report
 
 
 def main(argv: list[str] | None = None) -> int:
