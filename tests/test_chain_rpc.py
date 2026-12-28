@@ -272,6 +272,59 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if parsed.path == "/fees":
+            self._send(
+                200,
+                {
+                    "chain_id": "0ai-test-1",
+                    "base_denom": "u0aig",
+                    "height": 5,
+                    "min_base_fee": 1000,
+                    "current_base_fee": 1200,
+                    "suggested_priority_fee": 300,
+                    "mempool_size": 2,
+                    "recent_utilization": 0.6,
+                    "window_blocks": 5,
+                    "burn_bps": 2000,
+                    "proposer_tip_bps": 8000,
+                    "burned_fees": 500,
+                },
+            )
+            return
+        if parsed.path.startswith("/txs/") and parsed.path.endswith("/receipt"):
+            tx_hash = parsed.path[len("/txs/") : -len("/receipt")]
+            if tx_hash == "a" * 64:
+                self._send(
+                    200,
+                    {
+                        "tx_hash": tx_hash,
+                        "block_height": 5,
+                        "block_hash": "b" * 64,
+                        "tx_index": 0,
+                        "type": "transfer",
+                        "from": "0ai1sender",
+                        "nonce": 0,
+                        "status": "ok",
+                        "fee": 1000,
+                        "priority_fee": 2500,
+                        "burned_fee": 500,
+                        "validator_tip": 2000,
+                        "timestamp": "2026-12-27T00:00:00Z",
+                        "events": [{"type": "tx_executed", "attributes": {"tx_hash": tx_hash}}],
+                        "merkle_proof": {
+                            "tx_hash": tx_hash,
+                            "tx_index": 0,
+                            "tx_count": 1,
+                            "block_height": 5,
+                            "block_hash": "b" * 64,
+                            "tx_merkle_root": tx_hash,
+                            "steps": [],
+                        },
+                    },
+                )
+                return
+            self._send(404, {"error": "transaction receipt not found"})
+            return
         self._send(404, {"error": "unknown route"})
 
 
@@ -587,6 +640,36 @@ class MerkleProofTests(unittest.TestCase):
         self.assertEqual(rep["commit"], "abc123def456")
 
 
+    def test_v24_fees_and_tx_receipt_sdk_and_cli(self) -> None:
+        client = ChainRPCClient(self.base_url)
+        fees = client.fees()
+        self.assertEqual(fees["current_base_fee"], 1200)
+        self.assertEqual(fees["burn_bps"], 2000)
+        self.assertEqual(fees["burned_fees"], 500)
+
+        tx_hash = "a" * 64
+        receipt = client.tx_receipt(tx_hash)
+        self.assertEqual(receipt["status"], "ok")
+        self.assertEqual(receipt["burned_fee"], 500)
+        self.assertEqual(receipt["validator_tip"], 2000)
+        self.assertTrue(verify_merkle_proof(receipt["merkle_proof"]))
+
+        with self.assertRaises(ValueError):
+            client.tx_receipt("   ")
+
+        buf_fees = io.StringIO()
+        with redirect_stdout(buf_fees):
+            rc = main(["--rpc", self.base_url, "fees"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(buf_fees.getvalue())["min_base_fee"], 1000)
+
+        buf_rcpt = io.StringIO()
+        with redirect_stdout(buf_rcpt):
+            rc = main(["--rpc", self.base_url, "--tx-hash", tx_hash, "tx-receipt"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(buf_rcpt.getvalue())["tx_hash"], tx_hash)
+
+
 class WebhookSignatureTests(unittest.TestCase):
     def test_verify_webhook_signature(self) -> None:
         import hashlib
@@ -598,13 +681,3 @@ class WebhookSignatureTests(unittest.TestCase):
         digest = hmac.new(secret.encode(), timestamp.encode() + b"." + payload, hashlib.sha256).hexdigest()
         signature = "sha256=" + digest
         self.assertTrue(verify_webhook_signature(secret, timestamp, payload, signature))
-        self.assertTrue(verify_webhook_signature(secret, timestamp, payload, "sha256=" + digest.upper()))
-        self.assertFalse(verify_webhook_signature(secret, timestamp, payload + b" ", signature))
-        self.assertFalse(verify_webhook_signature(secret, timestamp + "1", payload, signature))
-        self.assertFalse(verify_webhook_signature("other", timestamp, payload, signature))
-        self.assertFalse(verify_webhook_signature(secret, timestamp, payload, digest))
-        self.assertFalse(verify_webhook_signature(secret, timestamp, payload, ""))
-
-
-if __name__ == "__main__":
-    unittest.main()

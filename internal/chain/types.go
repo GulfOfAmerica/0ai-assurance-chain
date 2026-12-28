@@ -208,27 +208,29 @@ type AttestationSubmitPayload struct {
 
 // Transaction is a signed state transition request on the 0AI Assurance Network.
 type Transaction struct {
-	ChainID   string          `json:"chain_id"`
-	Type      string          `json:"type"`
-	From      string          `json:"from"`
-	PubKey    string          `json:"pub_key"`
-	Nonce     uint64          `json:"nonce"`
-	Fee       uint64          `json:"fee"`
-	Timestamp string          `json:"timestamp"`
-	Payload   json.RawMessage `json:"payload"`
-	Signature string          `json:"signature"`
-	Hash      string          `json:"hash"`
+	ChainID     string          `json:"chain_id"`
+	Type        string          `json:"type"`
+	From        string          `json:"from"`
+	PubKey      string          `json:"pub_key"`
+	Nonce       uint64          `json:"nonce"`
+	Fee         uint64          `json:"fee"`
+	PriorityFee uint64          `json:"priority_fee,omitempty"`
+	Timestamp   string          `json:"timestamp"`
+	Payload     json.RawMessage `json:"payload"`
+	Signature   string          `json:"signature"`
+	Hash        string          `json:"hash"`
 }
 
 type txSignDoc struct {
-	ChainID   string `json:"chain_id"`
-	Type      string `json:"type"`
-	From      string `json:"from"`
-	PubKey    string `json:"pub_key"`
-	Nonce     uint64 `json:"nonce"`
-	Fee       uint64 `json:"fee"`
-	Timestamp string `json:"timestamp"`
-	Payload   any    `json:"payload"`
+	ChainID     string `json:"chain_id"`
+	Type        string `json:"type"`
+	From        string `json:"from"`
+	PubKey      string `json:"pub_key"`
+	Nonce       uint64 `json:"nonce"`
+	Fee         uint64 `json:"fee"`
+	PriorityFee uint64 `json:"priority_fee,omitempty"`
+	Timestamp   string `json:"timestamp"`
+	Payload     any    `json:"payload"`
 }
 
 // SignBytes returns the canonical JSON bytes signed by the transaction sender.
@@ -241,14 +243,15 @@ func (tx Transaction) SignBytes() ([]byte, error) {
 		return nil, fmt.Errorf("invalid transaction payload json: %w", err)
 	}
 	return CanonicalJSON(txSignDoc{
-		ChainID:   tx.ChainID,
-		Type:      tx.Type,
-		From:      tx.From,
-		PubKey:    tx.PubKey,
-		Nonce:     tx.Nonce,
-		Fee:       tx.Fee,
-		Timestamp: tx.Timestamp,
-		Payload:   normalizedPayload,
+		ChainID:     tx.ChainID,
+		Type:        tx.Type,
+		From:        tx.From,
+		PubKey:      tx.PubKey,
+		Nonce:       tx.Nonce,
+		Fee:         tx.Fee,
+		PriorityFee: tx.PriorityFee,
+		Timestamp:   tx.Timestamp,
+		Payload:     normalizedPayload,
 	})
 }
 
@@ -477,6 +480,9 @@ type ChainState struct {
 
 	// Optional Milestone 13 assurance policies, committed to the state root only once non-empty.
 	Policies map[string]AssurancePolicy `json:"policies,omitempty"`
+
+	// Optional v2.4.0 cumulative burned priority fees, committed to the state root only once > 0.
+	BurnedFees uint64 `json:"burned_fees,omitempty"`
 }
 
 // StateRoot computes a deterministic SHA-256 commitment over the entire ChainState
@@ -575,6 +581,7 @@ func (s *ChainState) StateRoot() (string, error) {
 		UnbondingEntries   []UnbondingEntry       `json:"unbonding_entries,omitempty"`
 		StakingRewards     []StakingReward        `json:"staking_rewards,omitempty"`
 		Policies           []AssurancePolicy      `json:"policies,omitempty"`
+		BurnedFees         uint64                 `json:"burned_fees,omitempty"`
 	}{
 		ChainID:            s.ChainID,
 		BaseDenom:          s.BaseDenom,
@@ -605,6 +612,7 @@ func (s *ChainState) StateRoot() (string, error) {
 		UnbondingEntries:   sortedUnbondingEntries(s.UnbondingEntries),
 		StakingRewards:     sortedStakingRewards(s.StakingRewards),
 		Policies:           sortedPolicies(s.Policies),
+		BurnedFees:         s.BurnedFees,
 	}
 	raw, err := CanonicalJSON(canonical)
 	if err != nil {

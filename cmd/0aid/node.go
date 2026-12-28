@@ -266,9 +266,12 @@ func runNode(args []string) error {
 
 func runTx(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: 0aid tx <transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service|multisig-create|multisig-propose|multisig-approve|delegate|undelegate|claim-rewards|policy-set> [flags]")
+		return errors.New("usage: 0aid tx <receipt|transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service|multisig-create|multisig-propose|multisig-approve|delegate|undelegate|claim-rewards|policy-set> [flags]")
 	}
 	sub := args[0]
+	if sub == "receipt" {
+		return runTxReceipt(args[1:])
+	}
 	fs := flag.NewFlagSet("tx "+sub, flag.ContinueOnError)
 	keyPath := fs.String("key", "", "sender Ed25519 key file path")
 	sealedKeyPath := fs.String("sealed-key", "", "sender AES-256-GCM sealed Ed25519 key file path (unsealed in memory)")
@@ -277,6 +280,7 @@ func runTx(args []string) error {
 	chainID := fs.String("chain-id", "", "chain ID (auto-detected when --rpc is set)")
 	nonceFlag := fs.Int64("nonce", -1, "sender account nonce (-1 auto-fetches from --rpc)")
 	fee := fs.Uint64("fee", 0, "transaction fee in base denom")
+	priorityFee := fs.Uint64("priority-fee", 0, "optional priority fee tip/burn in base denom")
 	rpc := fs.String("rpc", "", "node RPC base URL to submit tx")
 	commit := fs.Bool("commit", false, "request immediate block commit on RPC submit")
 	out := fs.String("out", "", "optional path to write signed tx json")
@@ -639,7 +643,7 @@ func runTx(args []string) error {
 		}
 	}
 
-	tx, err := chain.NewSignedTx(resolvedChainID, txType, resolvedNonce, *fee, payload, kp)
+	tx, err := chain.NewSignedTxWithPriorityFee(resolvedChainID, txType, resolvedNonce, *fee, *priorityFee, payload, kp)
 	if err != nil {
 		return err
 	}

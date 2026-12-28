@@ -2,6 +2,28 @@
 
 All notable changes to the **0AI Assurance Chain** (`0aid`) are documented in this file.
 
+## `v2.4.0` (2026-12-27)
+
+### Fixed
+- **P2P Peer Connection Tracking (`SyncFromPeers`):** Preserved `connected: true`, peer `source` (`configured` vs `discovered`), and updated `last_seen` when `SyncFromPeers()` refreshes `/p2p/info` (marking `connected: false` only on dial/sync failure), fixing the `GET /p2p/peers` `connected_count` drop observed on live `0ai-mainnet-1` validators.
+
+### Added
+- **Dynamic Fee Market, Priority-Fee Mempool Ordering & Fee Burn / Validator Tip Split:**
+  - Added optional `priority_fee` (`omitempty`) to `Transaction` and canonical `txSignDoc` (preserving 100% backward-compatible transaction hashes, signatures, and state roots for `priority_fee == 0` legacy transactions) plus `--priority-fee` on `0aid tx` and `0aid security`.
+  - Added deterministic `OrderMempoolForBlock()` ordering candidate mempool transactions by `PriorityFee` descending, `Fee` descending, `Nonce` ascending per sender (never allowing nonce `N+1` ahead of `N`), and `Hash` ascending.
+  - Added `ComputePriorityFeeSplit()` (20% burned tracked in `ChainState.BurnedFees` with `omitempty`, 80% validator proposer tip routed in `EndBlockStaking`) with full supply conservation and `CheckInvariants` health.
+  - Added `GET /fees`, CLI `0aid fees --rpc <url> [--json]`, and Python SDK `client.fees()` / `fees` CLI subcommand.
+- **Persistent Transaction Receipt & Event Index (`GET /txs/<hash>/receipt`):**
+  - Added `TxReceipt` and `TxEvent` in `internal/chain/receipts.go` containing execution status, block height/hash, tx index, fee/priority_fee/burned_fee/validator_tip breakdown, structured events, and the block's `TxMerkleProof`.
+  - Persisted receipts atomically to `receipts/<tx_hash>.json` alongside committed blocks without altering `state.json` or block/state hashes, with automatic historical block fallback + backfill for pre-`v2.4.0` transactions.
+  - Added `GET /txs/<hash>/receipt`, CLI `0aid tx receipt <hash> --rpc <url> [--json]`, and Python SDK `client.tx_receipt(tx_hash)` / `tx-receipt` CLI subcommand.
+- **Explorer Upgrades (`/explorer`):**
+  - Added a **Fee Market** summary card pulling from `GET /fees` (`current_base_fee`, `suggested_priority_fee`, `burned_fees`, burn/tip bps).
+  - Added a **Tx Receipt Lookup** panel calling `GET /txs/<hash>/receipt` and displaying status, block height, fee/tip/burn breakdown, structured events, and Merkle proof root (zero `innerHTML`).
+
+### Verification
+- **270** Go `-race` tests pass and **234** Python tests pass; `go.mod` remains pure Go standard library; offline `0ai-mainnet-1` genesis audit bundle verification passes with 100% state-root backward compatibility.
+
 ## `v2.3.0` (2026-12-27)
 
 ### Added

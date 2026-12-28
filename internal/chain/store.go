@@ -268,6 +268,11 @@ func (st *Store) AppendBlock(block Block, state *ChainState) error {
 	if err := writeJSONAtomic(st.StatePath(), state, 0o644); err != nil {
 		return fmt.Errorf("persist state snapshot: %w", err)
 	}
+	if len(block.Transactions) > 0 {
+		if err := st.SaveBlockReceipts(block); err != nil {
+			return fmt.Errorf("persist block %d receipts: %w", block.Header.Height, err)
+		}
+	}
 	return nil
 }
 

@@ -610,20 +610,36 @@ func (n *Node) SyncFromPeers() (int, error) {
 		return 0, nil
 	}
 
+	local := n.LocalPeerInfo()
 	var bestPeer PeerInfo
-	localHeight := n.LocalPeerInfo().Height
+	localHeight := local.Height
 	bestHeight := localHeight
 
 	for _, p := range peers {
 		var info PeerInfo
 		if err := n.p2pGetJSON(p.P2PURL+"/p2p/info", &info); err != nil {
+			n.mu.Lock()
+			if existing, ok := n.peers[p.P2PURL]; ok {
+				existing.Connected = false
+				n.peers[p.P2PURL] = existing
+			}
+			n.mu.Unlock()
 			continue
 		}
-		if info.ChainID != n.state.ChainID || info.GenesisHash != n.genesisHash {
+		if info.ChainID != local.ChainID || info.GenesisHash != local.GenesisHash {
 			continue
 		}
 		info.P2PURL = p.P2PURL
+		info.Connected = true
+		info.LastSeen = time.Now().UTC().Format(time.RFC3339Nano)
 		n.mu.Lock()
+		if _, isCfg := n.configuredPeers[p.P2PURL]; isCfg {
+			info.Source = PeerSourceConfigured
+		} else if existing, ok := n.peers[p.P2PURL]; ok && existing.Source != "" {
+			info.Source = existing.Source
+		} else {
+			info.Source = PeerSourceDiscovered
+		}
 		n.peers[p.P2PURL] = info
 		n.mu.Unlock()
 		if info.Height > bestHeight {

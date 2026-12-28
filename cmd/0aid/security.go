@@ -200,6 +200,7 @@ func runSecurityTx(sub string, args []string) error {
 	chainID := fs.String("chain-id", "", "chain ID (auto-detected from --rpc)")
 	nonceFlag := fs.Int64("nonce", -1, "sender account nonce (-1 auto-fetches from --rpc)")
 	fee := fs.Uint64("fee", 0, "transaction fee in base denom")
+	priorityFee := fs.Uint64("priority-fee", 0, "optional priority fee tip/burn in base denom")
 	produce := fs.Bool("produce", false, "request immediate block commit on RPC submit")
 	commit := fs.Bool("commit", false, "alias for --produce")
 	out := fs.String("out", "", "optional path to write signed tx json")
@@ -289,7 +290,7 @@ func runSecurityTx(sub string, args []string) error {
 		}
 	}
 
-	tx, err := chain.NewSignedTx(resolvedChainID, txType, resolvedNonce, *fee, payload, kp)
+	tx, err := chain.NewSignedTxWithPriorityFee(resolvedChainID, txType, resolvedNonce, *fee, *priorityFee, payload, kp)
 	if err != nil {
 		return err
 	}

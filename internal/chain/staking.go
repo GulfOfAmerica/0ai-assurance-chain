@@ -335,6 +335,25 @@ func (s *ChainState) EndBlockStaking(blockHeight uint64, proposer string, txs []
 		}
 	}
 
+	// Route priority-fee validator tips from treasury escrow to the block proposer.
+	priorityTips, err := blockPriorityTipTotal(txs)
+	if err != nil {
+		return err
+	}
+	if priorityTips > 0 && strings.TrimSpace(proposer) != "" {
+		treasury := s.getOrCreateAccount(TreasuryAddress)
+		if treasury.Balance < priorityTips {
+			return fmt.Errorf("treasury balance %d is below priority tips %d", treasury.Balance, priorityTips)
+		}
+		treasury.Balance -= priorityTips
+		proposerAcc := s.getOrCreateAccount(proposer)
+		newPropBal, err := safeAddUint64(proposerAcc.Balance, priorityTips)
+		if err != nil {
+			return err
+		}
+		proposerAcc.Balance = newPropBal
+	}
+
 	blockFees, err := blockFeeTotal(txs)
 	if err != nil {
 		return err

@@ -190,11 +190,11 @@ func (n *Node) SubmitTx(tx Transaction) (string, error) {
 		return "", fmt.Errorf("transaction %s is already committed", tx.Hash)
 	}
 
-	// Simulate pending mempool + incoming tx on cloned state to guarantee validity.
+	// Simulate pending mempool + incoming tx in deterministic priority order on cloned state.
 	sim := n.state.Clone()
 	nextHeight := n.state.Height + 1
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	for _, pending := range n.mempool {
+	for _, pending := range OrderMempoolForBlock(n.mempool) {
 		_ = sim.ApplyTransaction(pending, nextHeight, now)
 	}
 	if err := sim.ApplyTransaction(tx, nextHeight, now); err != nil {
@@ -261,8 +261,9 @@ func (n *Node) ProduceBlockAtRound(allowEmpty bool, round uint32) (*Block, error
 	}
 	n.mu.RUnlock()
 
-	included := make([]Transaction, 0, len(memSnapshot))
-	for _, tx := range memSnapshot {
+	orderedMempool := OrderMempoolForBlock(memSnapshot)
+	included := make([]Transaction, 0, len(orderedMempool))
+	for _, tx := range orderedMempool {
 		txSim := nextState.Clone()
 		if err := txSim.ApplyTransaction(tx, nextHeight, blockTime); err != nil {
 			continue
@@ -985,6 +986,8 @@ func (n *Node) HTTPHandler() http.Handler {
 	n.registerModuleRoutes(mux)
 	n.registerRegistrySummaryRoutes(mux)
 	n.registerAuditPipelineRoutes(mux)
+	n.registerFeeRoutes(mux)
+	n.registerReceiptRoutes(mux)
 
 	return n.wrapSecurity(mux)
 }

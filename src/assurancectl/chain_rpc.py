@@ -255,6 +255,17 @@ class ChainRPCClient:
         """Fetch the BFT-anchored external audit bundle for offline verification."""
         return self._get("/audit/bundle")
 
+    def fees(self) -> dict[str, Any]:
+        """Fetch dynamic fee market recommendations, mempool load, and cumulative burned fees."""
+        return self._get("/fees")
+
+    def tx_receipt(self, tx_hash: str) -> dict[str, Any]:
+        """Fetch the persistent execution receipt, events, and Merkle proof for a committed transaction."""
+        clean = (tx_hash or "").strip()
+        if not clean:
+            raise ValueError("tx_hash is required")
+        return self._get(f"/txs/{urllib.parse.quote(clean, safe='')}/receipt")
+
     def readiness(self) -> dict[str, Any]:
         """Aggregate live chain health, governance, registry, and cryptographic verification into a readiness report."""
         st = self.status()
@@ -315,6 +326,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--action", default=None, help="Optional action type filter for index-proposals")
     parser.add_argument("--proposer", default=None, help="Optional proposer address filter for index-proposals")
     parser.add_argument("--height", type=int, default=None, help="Optional snapshot height")
+    parser.add_argument("--tx-hash", default=None, help="Transaction hash for tx-receipt")
     parser.add_argument(
         "command",
         choices=[
@@ -335,6 +347,8 @@ def main(argv: list[str] | None = None) -> int:
             "snapshot",
             "snapshot-latest",
             "p2p-peers",
+            "fees",
+            "tx-receipt",
             "index-txs",
             "index-attestations",
             "index-proposals",
@@ -356,6 +370,10 @@ def main(argv: list[str] | None = None) -> int:
             out = client.snapshot_latest()
         elif args.command == "p2p-peers":
             out = client.p2p_peers()
+        elif args.command == "fees":
+            out = client.fees()
+        elif args.command == "tx-receipt":
+            out = client.tx_receipt(args.tx_hash or "")
         elif args.command == "index-txs":
             out = client.index_txs(address=args.address, tx_type=args.tx_type)
         elif args.command == "index-attestations":

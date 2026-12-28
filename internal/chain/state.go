@@ -214,6 +214,7 @@ func (s *ChainState) Clone() *ChainState {
 		UnbondingEntries:   append([]UnbondingEntry(nil), s.UnbondingEntries...),
 		StakingRewards:     make(map[string]uint64, len(s.StakingRewards)),
 		Policies:           make(map[string]AssurancePolicy, len(s.Policies)),
+		BurnedFees:         s.BurnedFees,
 	}
 	for k, v := range s.FeeSplitBps {
 		cp.FeeSplitBps[k] = v
@@ -337,12 +338,25 @@ func (s *ChainState) ApplyTransaction(tx Transaction, blockHeight uint64, blockT
 	if tx.Nonce != sender.Nonce {
 		return fmt.Errorf("invalid nonce for %s: got %d, expected %d", tx.From, tx.Nonce, sender.Nonce)
 	}
-	if sender.Balance < tx.Fee {
-		return fmt.Errorf("insufficient balance for fee: have %d, need %d", sender.Balance, tx.Fee)
+	totalFee, err := safeAddUint64(tx.Fee, tx.PriorityFee)
+	if err != nil || sender.Balance < totalFee {
+		return fmt.Errorf("insufficient balance for fee: have %d, need %d", sender.Balance, totalFee)
 	}
 	if s.Paused && !isGovernanceTxType(tx.Type) {
 		return errors.New("chain is currently in emergency pause; only governance transactions are allowed")
 	}
+	// Reserve PriorityFee before handler execution so every handler's balance check
+	// accounts for both Fee and PriorityFee; refund atomically if handler fails.
+	priorityReserved := false
+	if tx.PriorityFee > 0 {
+		sender.Balance -= tx.PriorityFee
+		priorityReserved = true
+	}
+	defer func() {
+		if priorityReserved {
+			sender.Balance += tx.PriorityFee
+		}
+	}()
 
 	switch tx.Type {
 	case TxTypeTransfer:
@@ -705,6 +719,7 @@ func (s *ChainState) ApplyTransaction(tx Transaction, blockHeight uint64, blockT
 		return fmt.Errorf("unsupported transaction type %q", tx.Type)
 	}
 
+	priorityReserved = false
 	sender.Nonce++
 	if tx.Fee > 0 {
 		treasury := s.getOrCreateAccount(TreasuryAddress)
@@ -713,6 +728,24 @@ func (s *ChainState) ApplyTransaction(tx Transaction, blockHeight uint64, blockT
 			return err
 		}
 		treasury.Balance = newTreasuryBal
+	}
+	if tx.PriorityFee > 0 {
+		burned, tip := ComputePriorityFeeSplit(tx.PriorityFee)
+		if burned > 0 {
+			newBurned, err := safeAddUint64(s.BurnedFees, burned)
+			if err != nil {
+				return err
+			}
+			s.BurnedFees = newBurned
+		}
+		if tip > 0 {
+			treasury := s.getOrCreateAccount(TreasuryAddress)
+			newTreasuryBal, err := safeAddUint64(treasury.Balance, tip)
+			if err != nil {
+				return err
+			}
+			treasury.Balance = newTreasuryBal
+		}
 	}
 	return nil
 }

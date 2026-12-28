@@ -345,6 +345,25 @@ const explorerHTML = `<!DOCTYPE html>
   </nav>
 
   <section id="tab-blocks" class="tab-panel active">
+    <div class="card" id="fee-market-card">
+      <div class="card-head">
+        <h2 class="card-title">Fee Market (/fees)</h2>
+        <span id="fee-market-badge" class="badge badge-blue">Base: -</span>
+      </div>
+      <div id="fee-market-kv" class="kv-grid"></div>
+    </div>
+    <div class="card" id="tx-receipt-card">
+      <div class="card-head">
+        <h2 class="card-title">Tx Receipt Lookup (/txs/&lt;hash&gt;/receipt)</h2>
+        <div class="filter-bar">
+          <input id="receipt-hash-input" type="text" placeholder="Enter committed tx hash">
+          <button id="btn-receipt-lookup" type="button">Lookup Receipt</button>
+          <span id="receipt-badge" class="badge">Idle</span>
+        </div>
+      </div>
+      <div id="receipt-summary" class="kv-grid"></div>
+      <div class="table-wrap"><table id="tbl-receipt-events"></table></div>
+    </div>
     <div class="card" id="p2p-sync-card">
       <div class="card-head">
         <h2 class="card-title">P2P Peers &amp; Sync (/p2p/peers)</h2>
@@ -717,7 +736,8 @@ const explorerHTML = `<!DOCTYPE html>
         fetchJSON("/webhooks/status").catch(function() { return { enabled: false, targets: [], total_delivered: 0, total_failed: 0, total_dropped: 0 }; }),
         fetchJSON("/policies").catch(function() { return { policies: [] }; }),
         fetchJSON("/modules").catch(function() { return { modules: [] }; }),
-        fetchJSON("/modules/invariants").catch(function() { return { healthy: false, checked_at_height: 0, checks: [] }; })
+        fetchJSON("/modules/invariants").catch(function() { return { healthy: false, checked_at_height: 0, checks: [] }; }),
+        fetchJSON("/fees").catch(function() { return null; })
       ]);
 
       var st = results[0] || {};
@@ -852,6 +872,8 @@ const explorerHTML = `<!DOCTYPE html>
           fmtNum(ev.recorded_height)
         ];
       }), "No equivocation evidence recorded");
+
+      renderFeeMarket(results[28], denom);
 
       var peers = peersResp.peers || [];
       var configuredPeers = peersResp.configured_peers || [];
@@ -1293,6 +1315,92 @@ const explorerHTML = `<!DOCTYPE html>
     state.txAddr = "";
     state.txType = "";
     refreshAll();
+  });
+
+  function renderFeeMarket(fees, denom) {
+    var badge = document.getElementById("fee-market-badge");
+    if (!fees) {
+      if (badge) {
+        badge.textContent = "Unavailable";
+        badge.className = "badge";
+      }
+      renderKV("fee-market-kv", [["Status", "No fee market data"]]);
+      return;
+    }
+    var d = fees.base_denom || denom || "u0aig";
+    if (badge) {
+      badge.textContent = "Base: " + fmtNum(fees.current_base_fee) + " " + d + " | Tip: " + fmtNum(fees.suggested_priority_fee) + " | Burned: " + fmtNum(fees.burned_fees);
+      badge.className = "badge badge-blue";
+    }
+    renderKV("fee-market-kv", [
+      ["Current Base Fee", fmtNum(fees.current_base_fee) + " " + d],
+      ["Min Base Fee", fmtNum(fees.min_base_fee) + " " + d],
+      ["Suggested Priority Fee", fmtNum(fees.suggested_priority_fee) + " " + d],
+      ["Burned Fees", fmtNum(fees.burned_fees) + " " + d],
+      ["Mempool Size", fmtNum(fees.mempool_size)],
+      ["Burn / Tip Split", fmtNum(fees.burn_bps) + " / " + fmtNum(fees.proposer_tip_bps) + " bps"]
+    ]);
+  }
+
+  function lookupTxReceipt(rawHash) {
+    var hash = String(rawHash || "").trim();
+    var badge = document.getElementById("receipt-badge");
+    if (!hash) {
+      if (badge) {
+        badge.textContent = "Enter hash";
+        badge.className = "badge badge-amber";
+      }
+      return;
+    }
+    if (badge) {
+      badge.textContent = "Loading...";
+      badge.className = "badge badge-blue";
+    }
+    fetch("/txs/" + encodeURIComponent(hash) + "/receipt")
+      .then(function(r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function(rc) {
+        var d = state.denom || "u0aig";
+        if (badge) {
+          badge.textContent = (rc.status || "ok").toUpperCase() + " @ #" + fmtNum(rc.block_height);
+          badge.className = "badge badge-green";
+        }
+        var proof = rc.merkle_proof || {};
+        renderKV("receipt-summary", [
+          ["Tx Hash", rc.tx_hash || "-"],
+          ["Status", rc.status || "-"],
+          ["Block Height", "#" + fmtNum(rc.block_height) + " (index " + fmtNum(rc.tx_index) + ")"],
+          ["Type / From", (rc.type || "-") + " / " + shortHash(rc.from, 18)],
+          ["Fee / Priority Fee", fmtNum(rc.fee) + " / " + fmtNum(rc.priority_fee) + " " + d],
+          ["Burned / Validator Tip", fmtNum(rc.burned_fee) + " / " + fmtNum(rc.validator_tip) + " " + d],
+          ["Merkle Proof Root", proof.tx_merkle_root || "-"]
+        ]);
+        var evs = rc.events || [];
+        renderTable("tbl-receipt-events", ["Event Type", "Attributes"], evs.map(function(ev) {
+          var attrs = ev.attributes || {};
+          var keys = Object.keys(attrs).sort();
+          var summary = keys.map(function(k) { return k + "=" + attrs[k]; }).join(", ");
+          return [
+            makeBadge(ev.type || "-", "blue"),
+            { mono: true, text: summary || "-" }
+          ];
+        }), "No events recorded");
+      })
+      .catch(function(err) {
+        if (badge) {
+          badge.textContent = "Not found";
+          badge.className = "badge badge-red";
+        }
+        renderKV("receipt-summary", [["Error", "Receipt lookup failed: " + (err && err.message ? err.message : String(err))]]);
+        renderTable("tbl-receipt-events", ["Event Type", "Attributes"], [], "No receipt loaded");
+      });
+  }
+
+  document.getElementById("btn-receipt-lookup").addEventListener("click", function() {
+    var input = document.getElementById("receipt-hash-input");
+    lookupTxReceipt(input ? input.value : "");
   });
 
   document.getElementById("metrics-filter").addEventListener("input", renderMetrics);
