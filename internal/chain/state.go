@@ -137,6 +137,7 @@ func NewStateFromGenesis(g GenesisConfig) (*ChainState, error) {
 		Releases:           make(map[string]*ReleaseRecord),
 		SecurityScopes:     make(map[string]SecurityScope),
 		SecurityFindings:   make(map[string]SecurityFinding),
+		SlashingEvidence:   make(map[string]EquivocationEvidence),
 	}
 
 	for _, acc := range g.Accounts {
@@ -204,6 +205,7 @@ func (s *ChainState) Clone() *ChainState {
 		Releases:           make(map[string]*ReleaseRecord, len(s.Releases)),
 		SecurityScopes:     make(map[string]SecurityScope, len(s.SecurityScopes)),
 		SecurityFindings:   make(map[string]SecurityFinding, len(s.SecurityFindings)),
+		SlashingEvidence:   make(map[string]EquivocationEvidence, len(s.SlashingEvidence)),
 	}
 	for k, v := range s.FeeSplitBps {
 		cp.FeeSplitBps[k] = v
@@ -248,6 +250,9 @@ func (s *ChainState) Clone() *ChainState {
 	for k, v := range s.SecurityFindings {
 		cp.SecurityFindings[k] = v
 	}
+	for k, v := range s.SlashingEvidence {
+		cp.SlashingEvidence[k] = v
+	}
 	return cp
 }
 
@@ -271,6 +276,7 @@ func (s *ChainState) ensureSecurityMaps() {
 	if s.SecurityFindings == nil {
 		s.SecurityFindings = make(map[string]SecurityFinding)
 	}
+	s.ensureSlashingMap()
 }
 
 func (s *ChainState) getOrCreateAccount(addr string) *Account {
@@ -390,7 +396,7 @@ func (s *ChainState) ApplyTransaction(tx Transaction, blockHeight uint64, blockT
 			sender.Balance = newBal
 		}
 
-		s.Validators[p.ValidatorID] = &Validator{
+		updated := &Validator{
 			ID:          p.ValidatorID,
 			Moniker:     strings.TrimSpace(p.Moniker),
 			Address:     AddressFromPubKey(pub),
@@ -399,6 +405,16 @@ func (s *ChainState) ApplyTransaction(tx Transaction, blockHeight uint64, blockT
 			SelfBond:    p.SelfBond,
 			Active:      p.Active,
 		}
+		// A jailed validator cannot escape jail (or reset its slash history) via validator_update.
+		if exists {
+			updated.SlashCount = existing.SlashCount
+			if existing.Jailed {
+				updated.Jailed = true
+				updated.JailedUntilHeight = existing.JailedUntilHeight
+				updated.Active = false
+			}
+		}
+		s.Validators[p.ValidatorID] = updated
 
 	case TxTypeGovPropose:
 		var p GovProposePayload
@@ -621,6 +637,14 @@ func (s *ChainState) ApplyTransaction(tx Transaction, blockHeight uint64, blockT
 		}
 	case TxTypeUpdateFindingStatus:
 		if err := s.applyUpdateFindingStatus(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxTypeSubmitEvidence:
+		if err := s.applySubmitEvidence(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxTypeUnjailValidator:
+		if err := s.applyUnjailValidator(tx); err != nil {
 			return err
 		}
 	default:

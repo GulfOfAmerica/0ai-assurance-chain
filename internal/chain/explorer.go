@@ -275,6 +275,7 @@ const explorerHTML = `<!DOCTYPE html>
     <span>0AI Assurance Chain Explorer</span>
     <span id="hdr-chain-id" class="badge badge-blue">loading...</span>
     <span id="hdr-status" class="badge badge-green">ACTIVE</span>
+    <span id="sse-badge" class="badge" title="Live Server-Sent Events stream">SSE: connecting</span>
   </div>
   <div class="controls">
     <span id="verify-badge" class="badge">Unverified</span>
@@ -367,6 +368,10 @@ const explorerHTML = `<!DOCTYPE html>
     <div class="card">
       <div class="card-head"><h2 class="card-title">Validators</h2></div>
       <div class="table-wrap"><table id="tbl-validators"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Slashing &amp; Equivocation Evidence</h2><span id="slashing-summary" class="badge badge-blue">Total slashed: 0</span></div>
+      <div class="table-wrap"><table id="tbl-slashing"></table></div>
     </div>
     <div class="card">
       <div class="card-head"><h2 class="card-title">P2P Peers (/p2p/peers)</h2></div>
@@ -623,7 +628,8 @@ const explorerHTML = `<!DOCTYPE html>
         fetchText("/metrics"),
         fetchJSON("/security/scopes"),
         fetchJSON("/security/findings"),
-        fetchJSON("/security/posture")
+        fetchJSON("/security/posture"),
+        fetchJSON("/slashing/evidence")
       ]);
 
       var st = results[0] || {};
@@ -716,8 +722,9 @@ const explorerHTML = `<!DOCTYPE html>
 
       var vals = valsResp.validators || [];
       var totalPower = Number(cons.total_voting_power || 0);
-      renderTable("tbl-validators", ["ID", "Moniker", "Address", "Voting Power", "Share", "Self Bond", "Status"], vals.map(function(v) {
+      renderTable("tbl-validators", ["ID", "Moniker", "Address", "Voting Power", "Share", "Self Bond", "Status", "Slash Count"], vals.map(function(v) {
         var share = totalPower > 0 ? ((Number(v.voting_power || 0) / totalPower) * 100).toFixed(2) + "%" : "0.00%";
+        var statusBadge = v.jailed ? makeBadge("JAILED", "amber") : makeBadge(v.active ? "ACTIVE" : "INACTIVE", v.active ? "green" : "red");
         return [
           { mono: true, text: v.id || "-" },
           v.moniker || "-",
@@ -725,9 +732,27 @@ const explorerHTML = `<!DOCTYPE html>
           fmtNum(v.voting_power),
           share,
           fmtNum(v.self_bond) + " " + denom,
-          makeBadge(v.active ? "ACTIVE" : "INACTIVE", v.active ? "green" : "red")
+          statusBadge,
+          fmtNum(v.slash_count || 0)
         ];
       }), "No validators registered");
+
+      var slashResp = results[17] || {};
+      var evidence = slashResp.evidence || [];
+      document.getElementById("slashing-summary").textContent = "Evidence: " + fmtNum(evidence.length) + " | Jailed: " + fmtNum((slashResp.jailed_validators || []).length) + " | Total slashed: " + fmtNum(slashResp.total_slashed_u0aig) + " " + denom;
+      renderTable("tbl-slashing", ["Evidence ID", "Validator", "Height", "Kind", "Block A", "Block B", "Slashed", "Submitted By", "Recorded"], evidence.map(function(ev) {
+        return [
+          { mono: true, text: ev.evidence_id || "-" },
+          { mono: true, text: ev.validator_id || shortHash(ev.validator, 16), title: ev.validator },
+          fmtNum(ev.height),
+          makeBadge(ev.kind || "-", "red"),
+          { mono: true, text: shortHash(ev.block_hash_a, 14), title: ev.block_hash_a },
+          { mono: true, text: shortHash(ev.block_hash_b, 14), title: ev.block_hash_b },
+          fmtNum(ev.slashed_amount) + " " + denom,
+          { mono: true, text: shortHash(ev.submitted_by, 14), title: ev.submitted_by },
+          fmtNum(ev.recorded_height)
+        ];
+      }), "No equivocation evidence recorded");
 
       var peers = peersResp.peers || [];
       renderTable("tbl-peers", ["Node ID", "Address", "P2P URL", "Height", "Chain ID"], peers.map(function(p) {
@@ -966,7 +991,40 @@ const explorerHTML = `<!DOCTYPE html>
     renderFindings();
   });
 
+  function setSSEBadge(text, variant) {
+    var badge = document.getElementById("sse-badge");
+    if (!badge) return;
+    badge.textContent = text;
+    badge.className = "badge" + (variant ? " badge-" + variant : "");
+  }
+
+  function connectLiveStream() {
+    if (typeof EventSource === "undefined") {
+      setSSEBadge("SSE: unavailable", "");
+      return;
+    }
+    var pending = null;
+    function scheduleRefresh() {
+      if (pending) return;
+      pending = setTimeout(function() {
+        pending = null;
+        refreshAll();
+      }, 150);
+    }
+    try {
+      var source = new EventSource("/events");
+      source.addEventListener("connected", function() { setSSEBadge("Live SSE", "green"); });
+      source.addEventListener("block_committed", scheduleRefresh);
+      source.addEventListener("tx_accepted", scheduleRefresh);
+      source.onopen = function() { setSSEBadge("Live SSE", "green"); };
+      source.onerror = function() { setSSEBadge("SSE: reconnecting", "amber"); };
+    } catch (err) {
+      setSSEBadge("SSE: unavailable", "");
+    }
+  }
+
   refreshAll();
+  connectLiveStream();
   state.timer = setInterval(function() {
     if (state.autoRefresh) refreshAll();
   }, 3000);

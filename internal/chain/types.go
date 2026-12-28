@@ -89,6 +89,11 @@ type Validator struct {
 	VotingPower uint64 `json:"voting_power"`
 	SelfBond    uint64 `json:"self_bond"`
 	Active      bool   `json:"active"`
+
+	// Milestone 8 slashing state. omitempty keeps pre-v1.4.0 validator JSON and state roots unchanged.
+	Jailed            bool   `json:"jailed,omitempty"`
+	JailedUntilHeight uint64 `json:"jailed_until_height,omitempty"`
+	SlashCount        uint64 `json:"slash_count,omitempty"`
 }
 
 // VoteRecord stores a single voter's weighted governance vote.
@@ -457,6 +462,9 @@ type ChainState struct {
 	// StateRoot commits to them only once at least one entry exists.
 	SecurityScopes   map[string]SecurityScope   `json:"security_scopes,omitempty"`
 	SecurityFindings map[string]SecurityFinding `json:"security_findings,omitempty"`
+
+	// Optional Milestone 8 equivocation evidence, committed to the state root only once non-empty.
+	SlashingEvidence map[string]EquivocationEvidence `json:"slashing_evidence,omitempty"`
 }
 
 // StateRoot computes a deterministic SHA-256 commitment over the entire ChainState
@@ -548,6 +556,7 @@ func (s *ChainState) StateRoot() (string, error) {
 		Releases           []ReleaseRecord        `json:"releases"`
 		SecurityScopes     []SecurityScope        `json:"security_scopes,omitempty"`
 		SecurityFindings   []SecurityFinding      `json:"security_findings,omitempty"`
+		SlashingEvidence   []EquivocationEvidence `json:"slashing_evidence,omitempty"`
 	}{
 		ChainID:            s.ChainID,
 		BaseDenom:          s.BaseDenom,
@@ -571,6 +580,7 @@ func (s *ChainState) StateRoot() (string, error) {
 		Releases:           releases,
 		SecurityScopes:     securityScopes,
 		SecurityFindings:   securityFindings,
+		SlashingEvidence:   sortedSlashingEvidence(s.SlashingEvidence),
 	}
 	raw, err := CanonicalJSON(canonical)
 	if err != nil {

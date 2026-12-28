@@ -308,6 +308,15 @@ func (n *Node) ApplyCommittedBlock(block Block) error {
 		n.mempool = remaining
 	}
 	n.round = 0
+	n.mu.Unlock()
+	n.publishEvent(EventBlockCommitted, map[string]any{
+		"height":    block.Header.Height,
+		"hash":      block.Hash,
+		"tx_count":  len(block.Transactions),
+		"proposer":  block.Header.Proposer,
+		"timestamp": block.Header.Timestamp,
+	})
+	n.mu.Lock()
 	return nil
 }
 

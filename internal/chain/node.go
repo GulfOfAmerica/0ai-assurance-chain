@@ -76,6 +76,9 @@ type Node struct {
 	secMu    sync.Mutex
 	security NodeConfig
 	limiter  *IPRateLimiter
+
+	eventsMu sync.Mutex
+	events   *EventHub
 }
 
 // OpenNode opens and verifies an initialized chain directory and constructs a runnable Node.
@@ -103,6 +106,7 @@ func OpenNode(home string) (*Node, error) {
 		txIndex:     txIndex,
 		peers:       make(map[string]PeerInfo),
 		httpClient:  &http.Client{Timeout: 3 * time.Second},
+		events:      NewEventHub(),
 	}, nil
 }
 
@@ -172,6 +176,13 @@ func (n *Node) SubmitTx(tx Transaction) (string, error) {
 
 	n.mempool = append(n.mempool, tx)
 	n.memSet[tx.Hash] = struct{}{}
+	n.mu.Unlock()
+	n.publishEvent(EventTxAccepted, map[string]any{
+		"hash": tx.Hash,
+		"type": tx.Type,
+		"from": tx.From,
+	})
+	n.mu.Lock()
 	return tx.Hash, nil
 }
 
@@ -918,6 +929,8 @@ func (n *Node) HTTPHandler() http.Handler {
 	})
 
 	n.registerSecurityRoutes(mux)
+	n.registerSlashingRoutes(mux)
+	n.registerEventRoutes(mux)
 
 	return n.wrapSecurity(mux)
 }
