@@ -272,6 +272,55 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if parsed.path == "/light-client/proof":
+            self._send(
+                200,
+                {
+                    "schema_version": "3.0",
+                    "proof_id": "beef" * 16,
+                    "chain_id": "0ai-mainnet-1",
+                    "height": int(qs.get("height", ["5"])[0]),
+                    "block_hash": "aa" * 32,
+                    "state_root": "bb" * 32,
+                    "subject_type": "block_header",
+                    "subject_id": "0ai-mainnet-1:5",
+                    "subject_digest": "bb" * 32,
+                    "total_voting_power": 140,
+                    "quorum_voting_power": 94,
+                },
+            )
+            return
+        if parsed.path == "/federation/chains":
+            self._send(
+                200,
+                {
+                    "chain_id": "0ai-assurance-1",
+                    "count": 1,
+                    "chains": [
+                        {
+                            "chain_id": "0ai-mainnet-1",
+                            "latest_verified_height": 5,
+                            "verified_proof_count": 2,
+                        }
+                    ],
+                },
+            )
+            return
+        if parsed.path == "/federation/proofs":
+            cid = qs.get("chain_id", [""])[0]
+            proofs = [
+                {
+                    "proof_id": "beef" * 16,
+                    "source_chain_id": "0ai-mainnet-1",
+                    "source_height": 5,
+                    "subject_type": "attestation",
+                    "subject_id": "att-1",
+                }
+            ]
+            if cid and cid != "0ai-mainnet-1":
+                proofs = []
+            self._send(200, {"chain_id": "0ai-assurance-1", "count": len(proofs), "proofs": proofs})
+            return
         if parsed.path == "/validators/key-rotations":
             self._send(
                 200,
@@ -740,6 +789,30 @@ class MerkleProofTests(unittest.TestCase):
         parsed = json.loads(buf.getvalue())
         self.assertEqual(len(parsed["rotations"]), 1)
         self.assertEqual(parsed["rotations"][0]["new_pub_key"], "b" * 64)
+
+
+    def test_v3_light_client_and_federation(self) -> None:
+        client = ChainRPCClient(self.base_url)
+        proof = client.light_client_proof(height=5)
+        self.assertEqual(proof["schema_version"], "3.0")
+        self.assertEqual(proof["chain_id"], "0ai-mainnet-1")
+        self.assertEqual(proof["height"], 5)
+
+        chains = client.federation_chains()
+        self.assertEqual(chains["count"], 1)
+        self.assertEqual(chains["chains"][0]["chain_id"], "0ai-mainnet-1")
+
+        proofs = client.federation_proofs(chain_id="0ai-mainnet-1")
+        self.assertEqual(proofs["count"], 1)
+        self.assertEqual(proofs["proofs"][0]["subject_id"], "att-1")
+
+        empty = client.federation_proofs(chain_id="other-chain")
+        self.assertEqual(empty["count"], 0)
+
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(main(["--rpc", self.base_url, "federation-chains"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["count"], 1)
 
 
 class WebhookSignatureTests(unittest.TestCase):

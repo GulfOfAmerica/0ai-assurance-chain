@@ -19,7 +19,7 @@
 - **Verifiable external audits:** BFT-anchored, optionally Ed25519 auditor-signed `ExternalAuditBundle` files (`GET /audit/bundle`, `0aid audit verify`).
 - **Zero-plaintext-key operations:** deterministic key derivation and AES-256-GCM sealed validator keys, unsealed only in memory.
 
-Current release: [`v2.6.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.6.0). See [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md).
+Current release: [`v3.0.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v3.0.0). See [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md).
 
 ## Live Network: `0ai-mainnet-1`
 
@@ -74,6 +74,10 @@ curl -s http://127.0.0.1:36657/upgrade/plan
 curl -s http://127.0.0.1:36657/txs/<tx-hash>/receipt
 curl -s http://127.0.0.1:36657/p2p/peers
 curl -s http://127.0.0.1:36657/snapshot/latest
+0aid light-client proof --rpc http://127.0.0.1:36657 --out proof.json
+0aid light-client verify proof.json
+0aid federation chains --rpc http://127.0.0.1:36657
+0aid federation proofs --rpc http://127.0.0.1:36657
 ```
 
 Transactions support optional priority fees via `--priority-fee <u0aig>` on `0aid tx` and `0aid security` (20% burned, 80% proposer tip, deterministic priority-fee mempool ordering).

@@ -96,6 +96,33 @@ func BuildTxEvents(block Block, txIndex int, tx Transaction, burnedFee, validato
 
 	// Add domain-specific event attributes parsed from tx.Payload (best effort).
 	switch tx.Type {
+	case TxTypeFederationRegisterChain:
+		var p FederationRegisterChainPayload
+		if json.Unmarshal(tx.Payload, &p) == nil {
+			events = append(events, TxEvent{
+				Type: "federation_chain_registered",
+				Attributes: map[string]string{
+					"peer_chain_id":   strings.TrimSpace(p.ChainID),
+					"validator_count": strconv.Itoa(len(p.Validators)),
+					"registered_by":   tx.From,
+				},
+			})
+		}
+	case TxTypeFederationSubmitProof:
+		var p FederationSubmitProofPayload
+		if json.Unmarshal(tx.Payload, &p) == nil {
+			events = append(events, TxEvent{
+				Type: "federation_proof_verified",
+				Attributes: map[string]string{
+					"proof_id":        p.Proof.ComputeProofID(),
+					"source_chain_id": strings.TrimSpace(p.Proof.ChainID),
+					"source_height":   strconv.FormatUint(p.Proof.Height, 10),
+					"subject_type":    strings.TrimSpace(p.Proof.SubjectType),
+					"subject_id":      strings.TrimSpace(p.Proof.SubjectID),
+					"submitted_by":    tx.From,
+				},
+			})
+		}
 	case TxTypeTransfer:
 		var p TransferPayload
 		if err := json.Unmarshal(tx.Payload, &p); err == nil {

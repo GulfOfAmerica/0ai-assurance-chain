@@ -498,6 +498,11 @@ type ChainState struct {
 
 	// Optional v2.6.0 validator consensus key rotation audit log, committed to the state root only once non-empty.
 	ValidatorKeyRotations []ValidatorKeyRotationRecord `json:"validator_key_rotations,omitempty"`
+
+	// Optional v3.0.0 multi-chain federation registry and verified cross-chain proofs,
+	// committed to the state root only once non-empty.
+	FederatedChains map[string]*FederatedChain       `json:"federated_chains,omitempty"`
+	FederatedProofs map[string]*FederatedProofRecord `json:"federated_proofs,omitempty"`
 }
 
 // StateRoot computes a deterministic SHA-256 commitment over the entire ChainState
@@ -600,6 +605,8 @@ func (s *ChainState) StateRoot() (string, error) {
 		ActiveUpgradePlan     *UpgradePlan                 `json:"active_upgrade_plan,omitempty"`
 		UpgradeHistory        []UpgradePlan                `json:"upgrade_history,omitempty"`
 		ValidatorKeyRotations []ValidatorKeyRotationRecord `json:"validator_key_rotations,omitempty"`
+		FederatedChains       []FederatedChain             `json:"federated_chains,omitempty"`
+		FederatedProofs       []FederatedProofRecord       `json:"federated_proofs,omitempty"`
 	}{
 		ChainID:               s.ChainID,
 		BaseDenom:             s.BaseDenom,
@@ -634,6 +641,8 @@ func (s *ChainState) StateRoot() (string, error) {
 		ActiveUpgradePlan:     s.ActiveUpgradePlan,
 		UpgradeHistory:        s.UpgradeHistory,
 		ValidatorKeyRotations: s.ValidatorKeyRotations,
+		FederatedChains:       sortedFederatedChains(s.FederatedChains),
+		FederatedProofs:       sortedFederatedProofs(s.FederatedProofs),
 	}
 	raw, err := CanonicalJSON(canonical)
 	if err != nil {

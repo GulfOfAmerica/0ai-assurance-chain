@@ -218,6 +218,8 @@ func (s *ChainState) Clone() *ChainState {
 		ActiveUpgradePlan:     cloneUpgradePlan(s.ActiveUpgradePlan),
 		UpgradeHistory:        append([]UpgradePlan(nil), s.UpgradeHistory...),
 		ValidatorKeyRotations: append([]ValidatorKeyRotationRecord(nil), s.ValidatorKeyRotations...),
+		FederatedChains:       make(map[string]*FederatedChain, len(s.FederatedChains)),
+		FederatedProofs:       make(map[string]*FederatedProofRecord, len(s.FederatedProofs)),
 	}
 	for k, v := range s.FeeSplitBps {
 		cp.FeeSplitBps[k] = v
@@ -280,6 +282,12 @@ func (s *ChainState) Clone() *ChainState {
 	for k, v := range s.Policies {
 		cp.Policies[k] = v
 	}
+	for k, v := range s.FederatedChains {
+		cp.FederatedChains[k] = cloneFederatedChain(v)
+	}
+	for k, v := range s.FederatedProofs {
+		cp.FederatedProofs[k] = cloneFederatedProofRecord(v)
+	}
 	return cp
 }
 
@@ -307,6 +315,7 @@ func (s *ChainState) ensureSecurityMaps() {
 	s.ensureMultisigMaps()
 	s.ensureStakingMaps()
 	s.ensurePolicyMap()
+	s.ensureFederationMaps()
 }
 
 func (s *ChainState) getOrCreateAccount(addr string) *Account {
@@ -720,6 +729,14 @@ func (s *ChainState) ApplyTransaction(tx Transaction, blockHeight uint64, blockT
 		}
 	case TxRotateValidatorKey:
 		if err := s.applyRotateValidatorKey(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxTypeFederationRegisterChain:
+		if err := s.applyFederationRegisterChain(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxTypeFederationSubmitProof:
+		if err := s.applyFederationSubmitProof(tx, sender, blockHeight); err != nil {
 			return err
 		}
 	default:

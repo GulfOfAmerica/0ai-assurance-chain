@@ -27,6 +27,10 @@ func runProof(args []string) error {
 	switch args[0] {
 	case "tx":
 		return runProofTx(args[1:])
+	case "export":
+		return runLightClientProof(args[1:])
+	case "verify-crosschain":
+		return runLightClientVerify(args[1:])
 	default:
 		return fmt.Errorf("unknown proof command %q\n%s", args[0], proofUsage)
 	}

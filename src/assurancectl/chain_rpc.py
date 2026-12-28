@@ -267,6 +267,39 @@ class ChainRPCClient:
         """Fetch the on-chain validator consensus key rotation audit log."""
         return self._get("/validators/key-rotations")
 
+    def light_client_proof(
+        self,
+        height: int | None = None,
+        tx_hash: str | None = None,
+        attestation_id: str | None = None,
+        service_id: str | None = None,
+        policy_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Export a portable BFT light-client assurance proof bundle."""
+        params: dict[str, str] = {}
+        if height is not None:
+            if height < 0:
+                raise ValueError("height must be >= 0")
+            params["height"] = str(height)
+        if tx_hash:
+            params["tx_hash"] = tx_hash.strip()
+        if attestation_id:
+            params["attestation_id"] = attestation_id.strip()
+        if service_id:
+            params["service_id"] = service_id.strip()
+        if policy_id:
+            params["policy_id"] = policy_id.strip()
+        return self._get("/light-client/proof", params)
+
+    def federation_chains(self) -> dict[str, Any]:
+        """List registered federated peer 0AI chains and their latest verified heights."""
+        return self._get("/federation/chains")
+
+    def federation_proofs(self, chain_id: str | None = None) -> dict[str, Any]:
+        """List verified cross-chain BFT assurance proofs, optionally filtered by source chain_id."""
+        params = {"chain_id": (chain_id or "").strip()} if chain_id else None
+        return self._get("/federation/proofs", params)
+
     def tx_receipt(self, tx_hash: str) -> dict[str, Any]:
         """Fetch the persistent execution receipt, events, and Merkle proof for a committed transaction."""
         clean = (tx_hash or "").strip()
@@ -359,6 +392,9 @@ def main(argv: list[str] | None = None) -> int:
             "tx-receipt",
             "upgrade-plan",
             "validator-key-rotations",
+            "light-client-proof",
+            "federation-chains",
+            "federation-proofs",
             "index-txs",
             "index-attestations",
             "index-proposals",
@@ -386,6 +422,12 @@ def main(argv: list[str] | None = None) -> int:
             out = client.upgrade_plan()
         elif args.command == "validator-key-rotations":
             out = client.validator_key_rotations()
+        elif args.command == "light-client-proof":
+            out = client.light_client_proof(height=args.height, tx_hash=args.tx_hash, service_id=args.service_id)
+        elif args.command == "federation-chains":
+            out = client.federation_chains()
+        elif args.command == "federation-proofs":
+            out = client.federation_proofs()
         elif args.command == "tx-receipt":
             out = client.tx_receipt(args.tx_hash or "")
         elif args.command == "index-txs":

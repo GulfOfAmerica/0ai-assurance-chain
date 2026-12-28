@@ -266,7 +266,7 @@ func runNode(args []string) error {
 
 func runTx(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: 0aid tx <receipt|rotate-validator-key|transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|upgrade-propose|upgrade-cancel|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service|multisig-create|multisig-propose|multisig-approve|delegate|undelegate|claim-rewards|policy-set> [flags]")
+		return errors.New("usage: 0aid tx <receipt|rotate-validator-key|transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|upgrade-propose|upgrade-cancel|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service|multisig-create|multisig-propose|multisig-approve|delegate|undelegate|claim-rewards|policy-set|federation-register|federation-submit-proof> [flags]")
 	}
 	sub := args[0]
 	if sub == "receipt" {
@@ -280,6 +280,7 @@ func runTx(args []string) error {
 	sealedKeyPath := fs.String("sealed-key", "", "sender AES-256-GCM sealed Ed25519 key file path (unsealed in memory)")
 	passEnv := fs.String("passphrase-env", "", "environment variable holding --sealed-key decryption passphrase")
 	passFile := fs.String("passphrase-file", "", "file path holding --sealed-key decryption passphrase")
+	sealPassFile := fs.String("seal-passphrase-file", "", "alias for --passphrase-file")
 	chainID := fs.String("chain-id", "", "chain ID (auto-detected when --rpc is set)")
 	nonceFlag := fs.Int64("nonce", -1, "sender account nonce (-1 auto-fetches from --rpc)")
 	fee := fs.Uint64("fee", 0, "transaction fee in base denom")
@@ -345,6 +346,12 @@ func runTx(args []string) error {
 		upgradeHeight   *uint64
 		upgradeInfo     *string
 		upgradeChecksum *string
+		fedPeerChainID  *string
+		fedPeerDesc     *string
+		fedPeerRPC      *string
+		fedValsFile     *string
+		fedMinQuorumBps *uint64
+		fedProofFile    *string
 	)
 
 	switch sub {
@@ -459,6 +466,14 @@ func runTx(args []string) error {
 		policyHigh = fs.Bool("block-on-high", false, "non-compliant while an open high CVD finding exists")
 		policyMaxOpen = fs.Uint64("max-open-findings", 0, "maximum open findings (0 = unlimited)")
 		policyEnabled = fs.Bool("enabled", true, "whether the policy is enabled (true|false)")
+	case "federation-register":
+		fedPeerChainID = fs.String("peer-chain-id", "", "trusted peer 0AI chain ID")
+		fedPeerDesc = fs.String("description", "", "peer chain description")
+		fedPeerRPC = fs.String("peer-rpc", "", "optional peer chain RPC URL")
+		fedValsFile = fs.String("validators-file", "", "JSON file with peer validator set (array, /validators response, or proof bundle)")
+		fedMinQuorumBps = fs.Uint64("min-quorum-bps", 0, "optional minimum quorum in basis points (6667..10000)")
+	case "federation-submit-proof":
+		fedProofFile = fs.String("proof-file", "", "JSON file containing exported LightClientAssuranceProof")
 	case "attest":
 		attestationID = fs.String("id", "", "unique attestation ID")
 		serviceID = fs.String("service", "", "governed service ID")
@@ -468,13 +483,17 @@ func runTx(args []string) error {
 		notes = fs.String("notes", "", "optional auditor notes")
 		bond = fs.Uint64("bond", chain.DefaultMinAuditorBond, "auditor bond in base denom")
 	default:
-		return errors.New("usage: 0aid tx <transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service|multisig-create|multisig-propose|multisig-approve|delegate|undelegate|claim-rewards|policy-set> [flags]")
+		return errors.New("usage: 0aid tx <transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service|multisig-create|multisig-propose|multisig-approve|delegate|undelegate|claim-rewards|policy-set|federation-register|federation-submit-proof> [flags]")
 	}
 
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	kp, err := loadSigningKeyPair(*keyPath, *sealedKeyPath, *passEnv, *passFile)
+	resolvedPassFile := strings.TrimSpace(*passFile)
+	if resolvedPassFile == "" {
+		resolvedPassFile = strings.TrimSpace(*sealPassFile)
+	}
+	kp, err := loadSigningKeyPair(*keyPath, *sealedKeyPath, *passEnv, resolvedPassFile)
 	if err != nil {
 		return fmt.Errorf("tx %s: %w", sub, err)
 	}
@@ -696,6 +715,35 @@ func runTx(args []string) error {
 			MaxOpenFindings:          *policyMaxOpen,
 			Enabled:                  &enabled,
 		}
+	case "federation-register":
+		if strings.TrimSpace(*fedPeerChainID) == "" {
+			return errors.New("federation-register requires --peer-chain-id")
+		}
+		if strings.TrimSpace(*fedValsFile) == "" {
+			return errors.New("federation-register requires --validators-file")
+		}
+		vals, err := loadFederatedValidatorsFile(*fedValsFile)
+		if err != nil {
+			return err
+		}
+		txType = chain.TxTypeFederationRegisterChain
+		payload = chain.FederationRegisterChainPayload{
+			ChainID:      strings.TrimSpace(*fedPeerChainID),
+			Description:  strings.TrimSpace(*fedPeerDesc),
+			RPCURL:       strings.TrimSpace(*fedPeerRPC),
+			Validators:   vals,
+			MinQuorumBps: *fedMinQuorumBps,
+		}
+	case "federation-submit-proof":
+		if strings.TrimSpace(*fedProofFile) == "" {
+			return errors.New("federation-submit-proof requires --proof-file")
+		}
+		var proof chain.LightClientAssuranceProof
+		if err := readJSONFile(*fedProofFile, &proof); err != nil {
+			return err
+		}
+		txType = chain.TxTypeFederationSubmitProof
+		payload = chain.FederationSubmitProofPayload{Proof: proof}
 	case "attest":
 		txType = chain.TxTypeAttestationSubmit
 		payload = chain.AttestationSubmitPayload{

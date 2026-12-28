@@ -347,6 +347,19 @@ const explorerHTML = `<!DOCTYPE html>
   </nav>
 
   <section id="tab-blocks" class="tab-panel active">
+    <div class="card" id="federation-card">
+      <div class="card-head">
+        <h2 class="card-title">Multi-Chain Federation &amp; Light-Client Proofs (/federation/*)</h2>
+        <div class="filter-bar">
+          <span id="federation-badge" class="badge badge-blue">Peers: 0 | Proofs: 0</span>
+          <button id="btn-export-lc-proof" type="button">Inspect Latest Light-Client Proof</button>
+          <button id="btn-download-lc-proof" type="button" hidden>Download JSON</button>
+        </div>
+      </div>
+      <div class="table-wrap"><table id="tbl-federated-chains"></table></div>
+      <div class="table-wrap" style="margin-top: 10px;"><table id="tbl-federated-proofs"></table></div>
+      <pre id="lc-proof-pre" class="mono" style="margin-top: 10px; max-height: 260px; overflow: auto; white-space: pre-wrap; display: none;"></pre>
+    </div>
     <div class="card" id="upgrade-plan-card">
       <div class="card-head">
         <h2 class="card-title">Upgrade Plan (/upgrade/plan)</h2>
@@ -756,7 +769,9 @@ const explorerHTML = `<!DOCTYPE html>
         fetchJSON("/modules/invariants").catch(function() { return { healthy: false, checked_at_height: 0, checks: [] }; }),
         fetchJSON("/fees").catch(function() { return null; }),
         fetchJSON("/upgrade/plan").catch(function() { return null; }),
-        fetchJSON("/validators/key-rotations").catch(function() { return { rotations: [] }; })
+        fetchJSON("/validators/key-rotations").catch(function() { return { rotations: [] }; }),
+        fetchJSON("/federation/chains").catch(function() { return { chains: [] }; }),
+        fetchJSON("/federation/proofs").catch(function() { return { proofs: [] }; })
       ]);
 
       var st = results[0] || {};
@@ -1145,6 +1160,7 @@ const explorerHTML = `<!DOCTYPE html>
       renderMetrics();
       renderWebhooks(results[24] || {});
       renderModulesAndInvariants(results[26] || {}, results[27] || {});
+      renderFederation(results[31] || {}, results[32] || {});
     } catch (err) {
       banner.style.display = "block";
       banner.textContent = "RPC refresh error: " + (err && err.message ? err.message : String(err));
@@ -1168,6 +1184,66 @@ const explorerHTML = `<!DOCTYPE html>
       badge.className = "badge badge-red";
       badge.textContent = "VERIFY ERR";
     }
+  }
+
+  var latestLightClientProofJSON = "";
+  function renderFederation(chainsResp, proofsResp) {
+    var chains = (chainsResp && chainsResp.chains) ? chainsResp.chains : [];
+    var proofs = (proofsResp && proofsResp.proofs) ? proofsResp.proofs : [];
+    var badge = document.getElementById("federation-badge");
+    if (badge) {
+      badge.className = "badge " + (chains.length > 0 ? "badge-green" : "badge-blue");
+      badge.textContent = "Peers: " + fmtNum(chains.length) + " | Proofs: " + fmtNum(proofs.length);
+    }
+    renderTable("tbl-federated-chains", ["Peer Chain ID", "Validators", "Quorum / Total Power", "Latest Verified Height", "Verified Proofs", "RPC"], chains.map(function(c) {
+      return [
+        makeBadge(c.chain_id || "-", "blue"),
+        fmtNum((c.validators || []).length),
+        fmtNum(c.quorum_voting_power || 0) + " / " + fmtNum(c.total_voting_power || 0),
+        fmtNum(c.latest_verified_height || 0),
+        fmtNum(c.verified_proof_count || 0),
+        { mono: true, text: c.rpc_url || "-" }
+      ];
+    }), "No federated peer chains registered yet");
+    renderTable("tbl-federated-proofs", ["Source Chain", "Source Height", "Subject", "Voted / Quorum", "Verified At", "Proof ID"], proofs.map(function(p) {
+      return [
+        makeBadge(p.source_chain_id || "-", "green"),
+        fmtNum(p.source_height || 0),
+        { mono: true, text: (p.subject_type || "-") + ": " + shortHash(p.subject_id || "-", 24), title: p.subject_id },
+        fmtNum(p.voted_power || 0) + " / " + fmtNum(p.quorum_power || 0),
+        fmtNum(p.verified_at_height || 0),
+        { mono: true, text: shortHash(p.proof_id || "-", 16), title: p.proof_id }
+      ];
+    }), "No cross-chain assurance proofs verified yet");
+  }
+
+  async function inspectLatestLightClientProof() {
+    var pre = document.getElementById("lc-proof-pre");
+    var dl = document.getElementById("btn-download-lc-proof");
+    if (!pre) return;
+    pre.style.display = "block";
+    pre.textContent = "Fetching latest BFT light-client proof...";
+    try {
+      var proof = await fetchJSON("/light-client/proof");
+      latestLightClientProofJSON = JSON.stringify(proof, null, 2);
+      pre.textContent = latestLightClientProofJSON;
+      if (dl) dl.hidden = false;
+    } catch (err) {
+      latestLightClientProofJSON = "";
+      pre.textContent = "Unable to export proof: " + (err && err.message ? err.message : String(err));
+      if (dl) dl.hidden = true;
+    }
+  }
+
+  function downloadLatestLightClientProof() {
+    if (!latestLightClientProofJSON) return;
+    var blob = new Blob([latestLightClientProofJSON + "\n"], { type: "application/json" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "light-client-proof.json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   }
 
   function renderModulesAndInvariants(modsResp, invResp) {
@@ -1329,6 +1405,10 @@ const explorerHTML = `<!DOCTYPE html>
 
   document.getElementById("btn-refresh").addEventListener("click", refreshAll);
   document.getElementById("btn-verify").addEventListener("click", runVerify);
+  var btnExportLC = document.getElementById("btn-export-lc-proof");
+  if (btnExportLC) btnExportLC.addEventListener("click", inspectLatestLightClientProof);
+  var btnDownloadLC = document.getElementById("btn-download-lc-proof");
+  if (btnDownloadLC) btnDownloadLC.addEventListener("click", downloadLatestLightClientProof);
 
   document.getElementById("btn-auto").addEventListener("click", function(e) {
     state.autoRefresh = !state.autoRefresh;

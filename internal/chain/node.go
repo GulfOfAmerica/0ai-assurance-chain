@@ -1158,6 +1158,7 @@ func (n *Node) HTTPHandler() http.Handler {
 	n.registerReceiptRoutes(mux)
 	n.registerUpgradeRoutes(mux)
 	n.registerKeyRotationRoutes(mux)
+	n.registerFederationRoutes(mux)
 
 	return n.wrapSecurity(mux)
 }

@@ -2,6 +2,25 @@
 
 All notable changes to the **0AI Assurance Chain** (`0aid`) are documented in this file.
 
+## `v3.0.0` (2026-12-27)
+
+### Added
+- **Portable Cross-Chain BFT Light-Client Assurance Proofs (`internal/chain/federation.go`):**
+  - Added self-contained `LightClientAssuranceProof` (schema `3.0`) anchoring an on-chain assurance object (`block_header`, `attestation`, `service`, `policy`, or `tx`) to a finalized BFT block header, normalized validator set (`validator_set_hash`, `total_voting_power`, `quorum_voting_power`), >= 2/3+1 Ed25519 BFT commit certificate, canonical subject digest, and transaction Merkle inclusion proof (`TxMerkleProof`).
+  - Added pure-Go offline verifier `VerifyAssuranceProof(proof, trusted)` rejecting tampered headers, tampered subject payloads, tampered Merkle steps, duplicate validator signatures, unknown validators, missing commits, and < 2/3+1 quorum voting power.
+  - Added `GET /light-client/proof` (supporting `height`, `tx_hash`, `attestation_id`, `service_id`/`model_id`, and `policy_id`).
+- **Multi-Chain Federation Registry & On-Chain Proof Verification (`internal/chain/federation.go`, `types.go`, `state.go`, `receipts.go`):**
+  - Added optional `omitempty` state fields `FederatedChains` and `FederatedProofs` on `ChainState` and `StateRoot()` with 100% backward-compatible state roots for live `0ai-mainnet-1` and `0ai-assurance-1` clusters.
+  - Added `federation_register_chain` (active, non-jailed validator authorized; registers/updates a trusted peer 0AI chain's validator set and quorum policy) and `federation_submit_proof` (permissionless relayer submission with on-chain BFT quorum verification, duplicate `proof_id` anti-replay, and monotonic height enforcement).
+  - Added structured receipt events (`federation_chain_registered`, `federation_proof_verified`) and read-only RPC endpoints `GET /federation/chains` and `GET /federation/proofs` (with optional `chain_id` filter).
+- **CLI, Python SDK & Live Explorer (`cmd/0aid/federation.go`, `node.go`, `proof.go`, `src/assurancectl/chain_rpc.py`, `internal/chain/explorer.go`):**
+  - Added `0aid light-client proof|verify` (and `0aid proof export|verify-crosschain` aliases), `0aid federation chains|proofs`, and sealed-key-compatible `0aid tx federation-register` and `0aid tx federation-submit-proof` (supporting `--sealed-key` and `--passphrase-file` / `--seal-passphrase-file`).
+  - Added Python SDK methods `light_client_proof()`, `federation_chains()`, and `federation_proofs(chain_id=None)` with CLI subcommands and unit tests.
+  - Added a **Multi-Chain Federation & Light-Client Proofs** card to `/explorer` displaying registered peer chains, verified cross-chain proofs, and one-click latest BFT light-client proof inspection and JSON download.
+
+### Verification
+- **286** Go `-race` tests pass and **237** Python tests pass; `GOOS=windows GOARCH=amd64 go build ./...` compiles cleanly; `go.mod` remains pure Go standard library; offline `0ai-mainnet-1` genesis audit bundle verification passes with 100% state-root backward compatibility.
+
 ## `v2.6.0` (2026-12-27)
 
 ### Added
