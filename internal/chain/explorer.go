@@ -402,11 +402,38 @@ const explorerHTML = `<!DOCTYPE html>
 
   <section id="tab-security" class="tab-panel">
     <div class="card">
+      <div class="card-head"><h2 class="card-title">Security Posture &amp; Release Gates (/security/posture)</h2></div>
+      <div id="posture-kv" class="kv-grid"></div>
+      <div id="gate-pills" class="filter-bar" style="margin-top: 12px;"></div>
+    </div>
+    <div class="card">
       <div class="card-head"><h2 class="card-title">Authorized Security-Testing Scopes (/security/scopes)</h2></div>
       <div class="table-wrap"><table id="tbl-scopes"></table></div>
     </div>
     <div class="card">
-      <div class="card-head"><h2 class="card-title">Hash-Only CVD Findings (/security/findings)</h2></div>
+      <div class="card-head">
+        <h2 class="card-title">Hash-Only CVD Findings (/security/findings)</h2>
+        <div class="filter-bar">
+          <label for="finding-filter-severity">Severity</label>
+          <select id="finding-filter-severity">
+            <option value="">All</option>
+            <option value="critical">critical</option>
+            <option value="high">high</option>
+            <option value="medium">medium</option>
+            <option value="low">low</option>
+            <option value="info">info</option>
+          </select>
+          <label for="finding-filter-status">Status</label>
+          <select id="finding-filter-status">
+            <option value="">All</option>
+            <option value="reported">reported</option>
+            <option value="triaged">triaged</option>
+            <option value="patched">patched</option>
+            <option value="verified">verified</option>
+            <option value="disputed">disputed</option>
+          </select>
+        </div>
+      </div>
       <div class="table-wrap"><table id="tbl-findings"></table></div>
     </div>
   </section>
@@ -436,7 +463,11 @@ const explorerHTML = `<!DOCTYPE html>
     fullStateRoot: "",
     rawMetrics: "",
     txAddr: "",
-    txType: ""
+    txType: "",
+    findings: [],
+    findingSeverity: "",
+    findingStatus: "",
+    denom: "u0aig"
   };
 
   function el(tag, className, text) {
@@ -591,7 +622,8 @@ const explorerHTML = `<!DOCTYPE html>
         fetchJSON("/snapshots"),
         fetchText("/metrics"),
         fetchJSON("/security/scopes"),
-        fetchJSON("/security/findings")
+        fetchJSON("/security/findings"),
+        fetchJSON("/security/posture")
       ]);
 
       var st = results[0] || {};
@@ -610,12 +642,14 @@ const explorerHTML = `<!DOCTYPE html>
       state.rawMetrics = results[13] || "";
       var scopesResp = results[14] || {};
       var findingsResp = results[15] || {};
+      var postureResp = results[16] || {};
 
       banner.style.display = "none";
       banner.textContent = "";
 
       var paused = Boolean(params.paused);
       var denom = st.base_denom || params.base_denom || "u0aig";
+      state.denom = denom;
 
       document.getElementById("hdr-chain-id").textContent = st.chain_id || "-";
       var hdrStatus = document.getElementById("hdr-status");
@@ -767,6 +801,7 @@ const explorerHTML = `<!DOCTYPE html>
       }), "No assurance attestations");
 
       // Security & Audits
+      renderPosture(postureResp);
       var scopes = scopesResp.scopes || [];
       renderTable("tbl-scopes", ["Scope ID", "Service", "Title", "Owner", "Authorized Targets", "Out of Scope", "Rules Digest", "Max Bounty", "Status"], scopes.map(function(sc) {
         return [
@@ -782,7 +817,44 @@ const explorerHTML = `<!DOCTYPE html>
         ];
       }), "No authorized security scopes");
 
-      var findings = findingsResp.findings || [];
+      state.findings = findingsResp.findings || [];
+      renderFindings();
+
+  function renderPosture(posture) {
+    posture = posture || {};
+    var denom = state.denom || "u0aig";
+    renderKV("posture-kv", [
+      ["Active Scopes", fmtNum(posture.active_scopes)],
+      ["Total Findings", fmtNum(posture.total_findings)],
+      ["Open Critical", fmtNum(posture.open_critical)],
+      ["Open High", fmtNum(posture.open_high)],
+      ["Total Bounties Paid", fmtNum(posture.total_bounties_paid_u0aig) + " " + denom]
+    ]);
+    var box = document.getElementById("gate-pills");
+    clearNode(box);
+    var gates = posture.service_gates || [];
+    if (gates.length === 0) {
+      box.appendChild(el("span", "empty", "No registered services"));
+      return;
+    }
+    gates.forEach(function(g) {
+      var blocked = String(g.status || "").toLowerCase() === "blocked";
+      var label = (g.service_id || "-") + ": " + (blocked ? "BLOCKED" : "CLEAR");
+      var ids = g.blocking_findings || [];
+      if (blocked && ids.length) label += " (" + ids.join(", ") + ")";
+      var pill = makeBadge(label, blocked ? "red" : "green");
+      pill.title = blocked ? "Release activation blocked by unresolved critical findings" : "No unresolved critical findings";
+      box.appendChild(pill);
+    });
+  }
+
+  function renderFindings() {
+    var denom = state.denom || "u0aig";
+    var findings = (state.findings || []).filter(function(f) {
+      if (state.findingSeverity && String(f.severity || "").toLowerCase() !== state.findingSeverity) return false;
+      if (state.findingStatus && String(f.status || "").toLowerCase() !== state.findingStatus) return false;
+      return true;
+    });
       renderTable("tbl-findings", ["Finding ID", "Scope", "Severity", "Title", "CWE", "CVE", "Report Digest", "Status", "Patch Release", "Bounty Paid", "Researcher"], findings.map(function(f) {
         return [
           { mono: true, text: f.finding_id || "-" },
@@ -798,6 +870,7 @@ const explorerHTML = `<!DOCTYPE html>
           { mono: true, text: shortHash(f.researcher, 16), title: f.researcher }
         ];
       }), "No CVD findings");
+  }
 
       // Snapshots & Metrics
       var snaps = snapsResp.snapshots || [];
@@ -882,6 +955,16 @@ const explorerHTML = `<!DOCTYPE html>
   });
 
   document.getElementById("metrics-filter").addEventListener("input", renderMetrics);
+
+  document.getElementById("finding-filter-severity").addEventListener("change", function(e) {
+    state.findingSeverity = e.target.value || "";
+    renderFindings();
+  });
+
+  document.getElementById("finding-filter-status").addEventListener("change", function(e) {
+    state.findingStatus = e.target.value || "";
+    renderFindings();
+  });
 
   refreshAll();
   state.timer = setInterval(function() {

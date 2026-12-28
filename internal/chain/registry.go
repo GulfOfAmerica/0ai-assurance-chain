@@ -213,6 +213,11 @@ func (s *ChainState) applyActivateRelease(tx Transaction, sender *Account, block
 		return fmt.Errorf("release %q cannot be activated: no finalized passing attestation found for digest %s", key, rel.ArtifactDigest)
 	}
 
+	// Milestone 7 release gate: unresolved critical CVD findings for this service block activation.
+	if blocking := s.blockingCriticalFindings(svcID); len(blocking) > 0 {
+		return fmt.Errorf("cannot activate release for service %s: unresolved critical security finding(s): %s", svcID, strings.Join(blocking, ", "))
+	}
+
 	sender.Balance -= tx.Fee
 	rel.Status = ReleaseStatusActive
 	rel.AttestationID = matchedID

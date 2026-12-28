@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import os
 import sys
 import urllib.error
 import urllib.parse
@@ -145,6 +147,30 @@ class ChainRPCClient:
         }
         return self._get("/indexer/proposals", params)
 
+    def get_security_scopes(
+        self,
+        service_id: str | None = None,
+        status: str | None = None,
+    ) -> dict[str, Any]:
+        """List authorized security-testing scopes, optionally filtered by service or status."""
+        return self._get("/security/scopes", {"service_id": service_id or "", "status": status or ""})
+
+    def get_security_findings(
+        self,
+        scope_id: str | None = None,
+        severity: str | None = None,
+        status: str | None = None,
+    ) -> dict[str, Any]:
+        """List hash-only CVD findings, optionally filtered by scope, severity, or status."""
+        return self._get(
+            "/security/findings",
+            {"scope_id": scope_id or "", "severity": severity or "", "status": status or ""},
+        )
+
+    def get_security_posture(self) -> dict[str, Any]:
+        """Return the aggregate security posture and per-service release gates."""
+        return self._get("/security/posture")
+
     def readiness(self) -> dict[str, Any]:
         """Aggregate live chain health, governance, registry, and cryptographic verification into a readiness report."""
         st = self.status()
@@ -257,3 +283,55 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+SARIF_LEVELS = ("error", "warning", "note", "none")
+
+
+def compute_sarif_digest(path: str | os.PathLike[str]) -> dict[str, Any]:
+    """Compute the SHA-256 report digest and aggregate counts of a SARIF 2.1.0 report.
+
+    Only counts are returned; result messages, code snippets, and locations are never included.
+    """
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    try:
+        doc = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"parse SARIF json: {exc}") from exc
+    if not isinstance(doc, dict):
+        raise ValueError("SARIF log must be a JSON object")
+    if doc.get("version") != "2.1.0":
+        raise ValueError(f"unsupported SARIF version {doc.get('version')!r} (want 2.1.0)")
+    runs = doc.get("runs")
+    if not isinstance(runs, list):
+        raise ValueError("SARIF log is missing the runs array")
+    counts = dict.fromkeys(SARIF_LEVELS, 0)
+    tools: list[str] = []
+    result_count = 0
+    for run in runs:
+        if not isinstance(run, dict):
+            raise ValueError("SARIF run must be a JSON object")
+        tool = run.get("tool") or {}
+        driver = tool.get("driver") or {} if isinstance(tool, dict) else {}
+        name = str(driver.get("name") or "").strip() if isinstance(driver, dict) else ""
+        if name and name not in tools:
+            tools.append(name)
+        results = run.get("results") or []
+        if not isinstance(results, list):
+            raise ValueError("SARIF run results must be an array")
+        for result in results:
+            if not isinstance(result, dict):
+                raise ValueError("SARIF result must be a JSON object")
+            result_count += 1
+            level = str(result.get("level") or "").strip().lower() or "warning"
+            if level not in counts:
+                raise ValueError(f"invalid SARIF result level {result.get('level')!r}")
+            counts[level] += 1
+    return {
+        "report_digest": hashlib.sha256(raw).hexdigest(),
+        "tool_name": ",".join(tools),
+        "runs": len(runs),
+        "result_count": result_count,
+        "severity_counts": counts,
+    }

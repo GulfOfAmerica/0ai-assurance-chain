@@ -10,7 +10,12 @@ from contextlib import redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from assurancectl.chain_rpc import ChainRPCClient, ChainRPCError, main
+from assurancectl.chain_rpc import (
+    ChainRPCClient,
+    ChainRPCError,
+    compute_sarif_digest,
+    main,
+)
 
 
 class _MockZeroAIDHandler(BaseHTTPRequestHandler):
@@ -43,7 +48,33 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
             "/indexer/txs": {"total": 1, "txs": [{"tx_hash": "tx1", "type": "transfer"}]},
             "/indexer/attestations": {"total": 1, "attestations": [{"id": "att-1", "status": "finalized"}]},
             "/indexer/proposals": {"total": 1, "proposals": [{"id": 1, "status": "passed"}]},
+            "/security/posture": {
+                "active_scopes": 1,
+                "total_findings": 2,
+                "open_critical": 1,
+                "open_high": 1,
+                "total_bounties_paid_u0aig": 0,
+                "service_gates": [
+                    {"service_id": "svc-1", "status": "blocked", "blocking_findings": ["cvd-1"]}
+                ],
+            },
         }
+        if parsed.path == "/security/scopes":
+            scopes = [{"scope_id": "scope-1", "service_id": "svc-1", "status": "active"}]
+            if qs.get("service_id", [""])[0] not in ("", "svc-1"):
+                scopes = []
+            self._send(200, {"scopes": scopes})
+            return
+        if parsed.path == "/security/findings":
+            findings = [
+                {"finding_id": "cvd-1", "scope_id": "scope-1", "severity": "critical", "status": "reported"},
+                {"finding_id": "cvd-2", "scope_id": "scope-1", "severity": "high", "status": "reported"},
+            ]
+            for key in ("scope_id", "severity", "status"):
+                if qs.get(key, [""])[0]:
+                    findings = [f for f in findings if f[key] == qs[key][0]]
+            self._send(200, {"findings": findings})
+            return
         if parsed.path == "/metrics":
             raw = b"# HELP zeroai_chain_height Height\n# TYPE zeroai_chain_height gauge\nzeroai_chain_height 5\n"
             self.send_response(200)
@@ -137,6 +168,61 @@ class ChainRPCTests(unittest.TestCase):
         with redirect_stdout(out):
             self.assertEqual(main(["--rpc", self.base_url, "metrics"]), 0)
         self.assertIn("zeroai_chain_height 5", out.getvalue())
+
+    def test_security_registry_and_posture(self) -> None:
+        client = ChainRPCClient(self.base_url)
+        scopes = client.get_security_scopes(service_id="svc-1", status="active")
+        self.assertEqual(scopes["scopes"][0]["scope_id"], "scope-1")
+        self.assertEqual(client.get_security_scopes(service_id="missing")["scopes"], [])
+        findings = client.get_security_findings(scope_id="scope-1", severity="critical", status="reported")
+        self.assertEqual([f["finding_id"] for f in findings["findings"]], ["cvd-1"])
+        self.assertEqual(len(client.get_security_findings()["findings"]), 2)
+        posture = client.get_security_posture()
+        self.assertEqual(posture["open_critical"], 1)
+        self.assertEqual(posture["service_gates"][0]["status"], "blocked")
+        self.assertEqual(posture["service_gates"][0]["blocking_findings"], ["cvd-1"])
+
+    def test_compute_sarif_digest(self) -> None:
+        import hashlib
+        import tempfile
+        from pathlib import Path
+
+        sarif = {
+            "version": "2.1.0",
+            "runs": [
+                {
+                    "tool": {"driver": {"name": "Semgrep"}},
+                    "results": [
+                        {"ruleId": "r1", "level": "error", "message": {"text": "SECRET-SNIPPET"}},
+                        {"ruleId": "r2", "level": "warning"},
+                        {"ruleId": "r3"},
+                    ],
+                },
+                {
+                    "tool": {"driver": {"name": "Trivy"}},
+                    "results": [{"level": "note"}, {"level": "none"}],
+                },
+            ],
+        }
+        raw = json.dumps(sarif, indent=2).encode("utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "report.sarif"
+            path.write_bytes(raw)
+            summary = compute_sarif_digest(path)
+            self.assertEqual(summary["report_digest"], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(summary["tool_name"], "Semgrep,Trivy")
+            self.assertEqual(summary["runs"], 2)
+            self.assertEqual(summary["result_count"], 5)
+            self.assertEqual(summary["severity_counts"], {"error": 1, "warning": 2, "note": 1, "none": 1})
+            self.assertNotIn("SECRET-SNIPPET", json.dumps(summary))
+
+            bad = Path(tmp) / "bad.sarif"
+            bad.write_text(json.dumps({"version": "1.0", "runs": []}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                compute_sarif_digest(bad)
+            bad.write_text("not json", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                compute_sarif_digest(bad)
 
 
 if __name__ == "__main__":

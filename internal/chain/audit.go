@@ -447,6 +447,15 @@ func (s *ChainState) applyUpdateFindingStatus(tx Transaction, sender *Account, b
 }
 
 func (n *Node) registerSecurityRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("/security/posture", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeRPCError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		snap := n.StateSnapshot()
+		writeRPCJSON(w, http.StatusOK, snap.ComputeSecurityPosture())
+	})
+
 	mux.HandleFunc("/security/scopes", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			writeRPCError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -494,4 +503,97 @@ func (n *Node) registerSecurityRoutes(mux *http.ServeMux) {
 		sort.Slice(out, func(i, j int) bool { return out[i].FindingID < out[j].FindingID })
 		writeRPCJSON(w, http.StatusOK, map[string]any{"findings": out})
 	})
+}
+
+// Milestone 7: on-chain release gating on unresolved critical CVD findings.
+
+// Release gate statuses exposed by GET /security/posture.
+const (
+	ReleaseGateClear   = "clear"
+	ReleaseGateBlocked = "blocked"
+)
+
+// findingIsOpen reports whether a finding is still unresolved (reported, triaged, or disputed).
+func findingIsOpen(status string) bool {
+	switch status {
+	case FindingStatusReported, FindingStatusTriaged, FindingStatusDisputed:
+		return true
+	default:
+		return false
+	}
+}
+
+// blockingCriticalFindings returns the sorted IDs of unresolved critical findings for serviceID.
+func (s *ChainState) blockingCriticalFindings(serviceID string) []string {
+	ids := make([]string, 0)
+	for id, f := range s.SecurityFindings {
+		if f.ServiceID == serviceID && f.Severity == SeverityCritical && findingIsOpen(f.Status) {
+			fid := f.FindingID
+			if fid == "" {
+				fid = id
+			}
+			ids = append(ids, fid)
+		}
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// ServiceReleaseGate is the per-service release-gate view derived from the CVD registry.
+type ServiceReleaseGate struct {
+	ServiceID        string   `json:"service_id"`
+	Status           string   `json:"status"`
+	BlockingFindings []string `json:"blocking_findings"`
+}
+
+// SecurityPosture is the read-only aggregate security posture of the chain.
+type SecurityPosture struct {
+	ActiveScopes           int                  `json:"active_scopes"`
+	TotalFindings          int                  `json:"total_findings"`
+	OpenCritical           int                  `json:"open_critical"`
+	OpenHigh               int                  `json:"open_high"`
+	TotalBountiesPaidU0AIG uint64               `json:"total_bounties_paid_u0aig"`
+	ServiceGates           []ServiceReleaseGate `json:"service_gates"`
+}
+
+// ComputeSecurityPosture derives the security posture and per-service release gates from state.
+func (s *ChainState) ComputeSecurityPosture() SecurityPosture {
+	p := SecurityPosture{ServiceGates: make([]ServiceReleaseGate, 0, len(s.Services))}
+	for _, scope := range s.SecurityScopes {
+		if scope.Status == ScopeStatusActive {
+			p.ActiveScopes++
+		}
+	}
+	p.TotalFindings = len(s.SecurityFindings)
+	for _, f := range s.SecurityFindings {
+		if findingIsOpen(f.Status) {
+			switch f.Severity {
+			case SeverityCritical:
+				p.OpenCritical++
+			case SeverityHigh:
+				p.OpenHigh++
+			}
+		}
+		if sum, err := safeAddUint64(p.TotalBountiesPaidU0AIG, f.BountyPaidU0AIG); err == nil {
+			p.TotalBountiesPaidU0AIG = sum
+		}
+	}
+	svcIDs := make([]string, 0, len(s.Services))
+	for id := range s.Services {
+		svcIDs = append(svcIDs, id)
+	}
+	sort.Strings(svcIDs)
+	for _, id := range svcIDs {
+		blocking := s.blockingCriticalFindings(id)
+		status := ReleaseGateClear
+		if len(blocking) > 0 {
+			status = ReleaseGateBlocked
+		}
+		p.ServiceGates = append(p.ServiceGates, ServiceReleaseGate{
+			ServiceID:        id,
+			Status:           status,
+			BlockingFindings: blocking,
+		})
+	}
+	return p
 }
