@@ -19,7 +19,7 @@
 - **Verifiable external audits:** BFT-anchored, optionally Ed25519 auditor-signed `ExternalAuditBundle` files (`GET /audit/bundle`, `0aid audit verify`).
 - **Zero-plaintext-key operations:** deterministic key derivation and AES-256-GCM sealed validator keys, unsealed only in memory.
 
-Current release: [`v2.4.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.4.0). See [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md).
+Current release: [`v2.5.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.5.0). See [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md).
 
 ## Live Network: `0ai-mainnet-1`
 
@@ -69,6 +69,8 @@ Inspect discovered P2P peers or fetch the latest signed state snapshot from any 
 0aid fees --rpc http://127.0.0.1:36657
 0aid tx receipt <tx-hash> --rpc http://127.0.0.1:36657
 curl -s http://127.0.0.1:36657/fees
+0aid upgrade plan --rpc http://127.0.0.1:36657
+curl -s http://127.0.0.1:36657/upgrade/plan
 curl -s http://127.0.0.1:36657/txs/<tx-hash>/receipt
 curl -s http://127.0.0.1:36657/p2p/peers
 curl -s http://127.0.0.1:36657/snapshot/latest
@@ -136,7 +138,7 @@ All `0aid tx` subcommands and the `0aid security` transaction subcommands accept
 
 ## Performance & Verification
 
-- **270** Go tests pass under `go test -race ./...`; **234** Python tests pass.
+- **276** Go tests pass under `go test -race ./...`; **235** Python tests pass.
 - **Zero third-party Go dependencies** (`go.mod` declares only the standard library); the Python package declares `dependencies = []`.
 - `0aid bench --txs 500 --block-size 50` measured **908.6 TPS** with a **19.8 ms** `VerifyChain` replay on an AMD Ryzen 7 9800X3D.
 - Five GitHub Actions workflows gate every change: `CI`, `Release`, `Coverage`, `Lint and Python matrix`, and `External Audit`.
@@ -150,7 +152,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests
 
 ## Roadmap
 
-Planned enhancements for `v2.4.0` through `v3.0.0` (dynamic fee market and tx receipts, governance-scheduled upgrades, key rotation and external signers, cross-chain assurance proofs) are in [ROADMAP.md](ROADMAP.md).
+Planned enhancements for `v2.6.0` through `v3.0.0` (validator key rotation, external HSM/KMS signers, sentry nodes, and cross-chain assurance proofs) are in [ROADMAP.md](ROADMAP.md).
 
 ## Repository Layout
 

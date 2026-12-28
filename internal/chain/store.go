@@ -364,6 +364,9 @@ func ReplayAndVerify(home string) (*ChainState, []Block, *VerifyReport, error) {
 					b.Header.Height, activeCount)
 			}
 		}
+		if b.Header.Height > 0 {
+			state.CompleteActiveUpgrade(state.Height)
+		}
 		for txIdx, tx := range b.Transactions {
 			if err := state.ApplyTransaction(tx, b.Header.Height, b.Header.Timestamp); err != nil {
 				return nil, nil, nil, fmt.Errorf("block %d tx %d (%s) failed execution: %w", b.Header.Height, txIdx, tx.Hash, err)

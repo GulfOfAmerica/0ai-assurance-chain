@@ -259,6 +259,10 @@ class ChainRPCClient:
         """Fetch dynamic fee market recommendations, mempool load, and cumulative burned fees."""
         return self._get("/fees")
 
+    def upgrade_plan(self) -> dict[str, Any]:
+        """Fetch the active governance-scheduled upgrade plan, halt status, and upgrade history."""
+        return self._get("/upgrade/plan")
+
     def tx_receipt(self, tx_hash: str) -> dict[str, Any]:
         """Fetch the persistent execution receipt, events, and Merkle proof for a committed transaction."""
         clean = (tx_hash or "").strip()
@@ -349,6 +353,7 @@ def main(argv: list[str] | None = None) -> int:
             "p2p-peers",
             "fees",
             "tx-receipt",
+            "upgrade-plan",
             "index-txs",
             "index-attestations",
             "index-proposals",
@@ -372,6 +377,8 @@ def main(argv: list[str] | None = None) -> int:
             out = client.p2p_peers()
         elif args.command == "fees":
             out = client.fees()
+        elif args.command == "upgrade-plan":
+            out = client.upgrade_plan()
         elif args.command == "tx-receipt":
             out = client.tx_receipt(args.tx_hash or "")
         elif args.command == "index-txs":

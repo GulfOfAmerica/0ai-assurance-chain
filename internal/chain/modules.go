@@ -289,6 +289,21 @@ func CheckInvariants(s *ChainState) InvariantReport {
 			govErrs = append(govErrs, fmt.Sprintf("proposal %d has invalid status %q", id, p.Status))
 		}
 	}
+	if s.ActiveUpgradePlan != nil {
+		p := s.ActiveUpgradePlan
+		if strings.TrimSpace(p.Name) == "" {
+			govErrs = append(govErrs, "active_upgrade_plan has empty name")
+		}
+		if strings.TrimSpace(p.TargetVersion) == "" {
+			govErrs = append(govErrs, "active_upgrade_plan has empty target_version")
+		}
+		if p.UpgradeHeight == 0 {
+			govErrs = append(govErrs, "active_upgrade_plan has upgrade_height == 0")
+		}
+		if p.Status != UpgradeStatusScheduled {
+			govErrs = append(govErrs, fmt.Sprintf("active_upgrade_plan has invalid status %q", p.Status))
+		}
+	}
 	checks = append(checks, InvariantCheck{
 		Module:  "governance",
 		Name:    "proposal_status_and_metadata",

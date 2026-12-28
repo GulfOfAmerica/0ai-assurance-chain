@@ -2,6 +2,26 @@
 
 All notable changes to the **0AI Assurance Chain** (`0aid`) are documented in this file.
 
+## `v2.5.0` (2026-12-27)
+
+### Added
+- **Governance-Scheduled On-Chain Upgrades (`internal/chain/upgrade.go`, `governance.go`, `modules.go`):**
+  - Added `UpgradePlan` (`name`, `target_version`, `upgrade_height`, `info`, `checksum`, `proposal_id`, `scheduled_at_height`, `executed_at_height`, `status`) and optional `ActiveUpgradePlan` / `UpgradeHistory` fields on `ChainState` with `omitempty` so pre-`v2.5.0` states compute 100% identical state roots.
+  - Extended governance proposals with executable actions `schedule_upgrade` (validating `upgrade_height > current_height`, non-empty name/target version, single active plan) and `cancel_upgrade` (archiving the active plan to `UpgradeHistory` with `status: "canceled"`), plus `governance` module invariant checks for `ActiveUpgradePlan`.
+- **Deterministic Coordinated Halt & Seamless Post-Upgrade Resume (`node.go`, `p2p.go`, `store.go`, `checkpoint.go`):**
+  - Added `UpgradeHaltError` and `Node.UpgradeHaltRequired()`: once `state.Height >= plan.UpgradeHeight`, nodes running a non-matching binary version refuse block production and precommit voting, emit `upgrade_halt` SSE once per halt, and expose `upgrade_halt_required: true` on `GET /status` and `halt_required: true` on `GET /upgrade/plan`.
+  - When restarted on a binary matching `target_version`, `CompleteActiveUpgrade()` deterministically marks the plan `executed`, archives it to `UpgradeHistory`, clears `ActiveUpgradePlan`, emits `upgrade_completed` SSE, and resumes block production with identical state roots across all validators and offline `VerifyChain` replay.
+- **RPC, CLI, Python SDK & Explorer:**
+  - Added `GET /upgrade/plan`, CLI `0aid upgrade plan --rpc <url> [--json]`, governance flags on `0aid tx gov-propose`, and dedicated sealed-key-compatible `0aid tx upgrade-propose` / `0aid tx upgrade-cancel` subcommands.
+  - Added Python SDK `ChainRPCClient.upgrade_plan()` and `upgrade-plan` CLI subcommand in `src/assurancectl/chain_rpc.py`.
+  - Added an **Upgrade Plan (`/upgrade/plan`)** panel with halt-status badge and upgrade history table to `/explorer` (zero `innerHTML`, passes `node --check`).
+
+### Fixed
+- **Deterministic Signature Mutation in `TestVerifyCheckpointRejectsTampering`:** Eliminated the 1-in-256 random-byte collision when mutating the trailing signature hex byte in `internal/chain/checkpoint_test.go`.
+
+### Verification
+- **276** Go `-race` tests pass and **235** Python tests pass; `go.mod` remains pure Go standard library; offline `0ai-mainnet-1` genesis audit bundle verification passes with 100% state-root backward compatibility.
+
 ## `v2.4.0` (2026-12-27)
 
 ### Fixed

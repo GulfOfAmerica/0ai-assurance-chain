@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -96,9 +97,15 @@ func TestVerifyCheckpointRejectsTampering(t *testing.T) {
 		return c
 	}
 	mutations := map[string]func(c *AssuranceCheckpoint){
-		"state root":  func(c *AssuranceCheckpoint) { c.StateRoot = ZeroHash },
-		"hash":        func(c *AssuranceCheckpoint) { c.CheckpointHash = ZeroHash },
-		"signature":   func(c *AssuranceCheckpoint) { c.NodeSignature = cp.NodeSignature[:len(cp.NodeSignature)-2] + "00" },
+		"state root": func(c *AssuranceCheckpoint) { c.StateRoot = ZeroHash },
+		"hash":       func(c *AssuranceCheckpoint) { c.CheckpointHash = ZeroHash },
+		"signature": func(c *AssuranceCheckpoint) {
+			suffix := "00"
+			if strings.HasSuffix(cp.NodeSignature, "00") {
+				suffix = "ff"
+			}
+			c.NodeSignature = cp.NodeSignature[:len(cp.NodeSignature)-2] + suffix
+		},
 		"signer":      func(c *AssuranceCheckpoint) { c.NodeSigner = TreasuryAddress },
 		"block hash":  func(c *AssuranceCheckpoint) { c.BlockHash = ZeroHash },
 		"commit vote": func(c *AssuranceCheckpoint) { c.Commit.Votes[0].Signature = "00" },

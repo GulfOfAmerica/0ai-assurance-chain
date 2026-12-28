@@ -215,6 +215,8 @@ func (s *ChainState) Clone() *ChainState {
 		StakingRewards:     make(map[string]uint64, len(s.StakingRewards)),
 		Policies:           make(map[string]AssurancePolicy, len(s.Policies)),
 		BurnedFees:         s.BurnedFees,
+		ActiveUpgradePlan:  cloneUpgradePlan(s.ActiveUpgradePlan),
+		UpgradeHistory:     append([]UpgradePlan(nil), s.UpgradeHistory...),
 	}
 	for k, v := range s.FeeSplitBps {
 		cp.FeeSplitBps[k] = v

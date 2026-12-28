@@ -41,6 +41,13 @@ type GovernanceAction struct {
 	Signers      []string `json:"signers,omitempty"`
 	PolicyDigest string   `json:"policy_digest,omitempty"`
 	ReceiptID    string   `json:"receipt_id,omitempty"`
+
+	// schedule_upgrade / cancel_upgrade fields (v2.5.0)
+	UpgradeName     string `json:"upgrade_name,omitempty"`
+	TargetVersion   string `json:"target_version,omitempty"`
+	UpgradeHeight   uint64 `json:"upgrade_height,omitempty"`
+	UpgradeInfo     string `json:"upgrade_info,omitempty"`
+	UpgradeChecksum string `json:"upgrade_checksum,omitempty"`
 }
 
 // GovExecutePayload triggers on-chain execution of a passed governance proposal.
@@ -150,6 +157,21 @@ func ValidateGovernanceAction(a *GovernanceAction) error {
 		if strings.TrimSpace(a.PolicyDigest) == "" {
 			return errors.New("signer_rotation policy_digest is required")
 		}
+		return nil
+
+	case GovActionScheduleUpgrade:
+		if strings.TrimSpace(a.UpgradeName) == "" {
+			return errors.New("schedule_upgrade requires non-empty upgrade_name")
+		}
+		if strings.TrimSpace(a.TargetVersion) == "" {
+			return errors.New("schedule_upgrade requires non-empty target_version")
+		}
+		if a.UpgradeHeight == 0 {
+			return errors.New("schedule_upgrade requires upgrade_height > 0")
+		}
+		return nil
+
+	case GovActionCancelUpgrade:
 		return nil
 
 	default:
@@ -302,6 +324,37 @@ func (s *ChainState) applyGovExecute(tx Transaction, sender *Account, blockHeigh
 			ActivatedAt:     blockTime,
 		})
 		note = fmt.Sprintf("activated signer epoch %d (%d signers)", s.SignerEpoch, len(signers))
+
+	case GovActionScheduleUpgrade:
+		if act.UpgradeHeight <= blockHeight {
+			return fmt.Errorf("schedule_upgrade height %d must be strictly greater than current height %d", act.UpgradeHeight, blockHeight)
+		}
+		if s.ActiveUpgradePlan != nil && s.ActiveUpgradePlan.Status == UpgradeStatusScheduled {
+			return fmt.Errorf("upgrade plan %q is already scheduled for height %d; cancel it first", s.ActiveUpgradePlan.Name, s.ActiveUpgradePlan.UpgradeHeight)
+		}
+		plan := &UpgradePlan{
+			Name:              strings.TrimSpace(act.UpgradeName),
+			TargetVersion:     strings.TrimSpace(act.TargetVersion),
+			UpgradeHeight:     act.UpgradeHeight,
+			Info:              strings.TrimSpace(act.UpgradeInfo),
+			Checksum:          strings.TrimSpace(act.UpgradeChecksum),
+			ProposalID:        prop.ID,
+			ScheduledAtHeight: blockHeight,
+			Status:            UpgradeStatusScheduled,
+		}
+		s.ActiveUpgradePlan = plan
+		note = fmt.Sprintf("scheduled upgrade %q (%s) at height %d", plan.Name, plan.TargetVersion, plan.UpgradeHeight)
+
+	case GovActionCancelUpgrade:
+		if s.ActiveUpgradePlan == nil || s.ActiveUpgradePlan.Status != UpgradeStatusScheduled {
+			return errors.New("cancel_upgrade requires an active scheduled upgrade plan")
+		}
+		canceled := *s.ActiveUpgradePlan
+		canceled.Status = UpgradeStatusCanceled
+		canceled.ExecutedAtHeight = blockHeight
+		s.UpgradeHistory = append(s.UpgradeHistory, canceled)
+		s.ActiveUpgradePlan = nil
+		note = fmt.Sprintf("canceled scheduled upgrade %q (target height %d)", canceled.Name, canceled.UpgradeHeight)
 	}
 
 	sender.Balance -= tx.Fee

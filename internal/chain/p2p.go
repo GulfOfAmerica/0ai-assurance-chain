@@ -400,6 +400,9 @@ func (n *Node) EvaluateProposal(req ProposeRequest) (PrecommitVote, error) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 
+	if halt, plan := n.upgradeHaltRequiredLocked(); halt {
+		return PrecommitVote{}, &UpgradeHaltError{Plan: *plan, CurrentHeight: n.state.Height, CurrentVersion: n.softwareVersionLocked()}
+	}
 	expectedHeight := n.state.Height + 1
 	b := req.Block
 	if b.Header.Height != expectedHeight {
@@ -438,6 +441,7 @@ func (n *Node) EvaluateProposal(req ProposeRequest) (PrecommitVote, error) {
 
 	// Deterministically simulate all transactions and verify StateRoot.
 	sim := n.state.Clone()
+	sim.CompleteActiveUpgrade(n.state.Height)
 	for idx, tx := range b.Transactions {
 		if err := sim.ApplyTransaction(tx, b.Header.Height, b.Header.Timestamp); err != nil {
 			return PrecommitVote{}, fmt.Errorf("proposal tx %d failed execution: %w", idx, err)
@@ -497,6 +501,7 @@ func (n *Node) ApplyCommittedBlock(block Block) error {
 	}
 
 	nextState := n.state.Clone()
+	completedUpgrade := nextState.CompleteActiveUpgrade(n.state.Height)
 	for idx, tx := range block.Transactions {
 		if err := nextState.ApplyTransaction(tx, block.Header.Height, block.Header.Timestamp); err != nil {
 			return fmt.Errorf("block %d tx %d failed execution: %w", block.Header.Height, idx, err)
@@ -553,6 +558,16 @@ func (n *Node) ApplyCommittedBlock(block Block) error {
 		"state_root":      block.Header.StateRoot,
 	})
 	n.emitCommittedBlockWebhooks(block)
+	if completedUpgrade != nil {
+		n.publishEvent(EventUpgradeCompleted, map[string]any{
+			"name":               completedUpgrade.Name,
+			"target_version":     completedUpgrade.TargetVersion,
+			"upgrade_height":     completedUpgrade.UpgradeHeight,
+			"executed_at_height": completedUpgrade.ExecutedAtHeight,
+			"resumed_at_height":  block.Header.Height,
+			"proposal_id":        completedUpgrade.ProposalID,
+		})
+	}
 	n.mu.Lock()
 	return nil
 }

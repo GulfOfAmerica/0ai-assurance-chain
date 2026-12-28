@@ -11,9 +11,11 @@ import (
 // Milestone 8: real-time Server-Sent Events stream of accepted transactions and committed blocks.
 
 const (
-	EventConnected      = "connected"
-	EventTxAccepted     = "tx_accepted"
-	EventBlockCommitted = "block_committed"
+	EventConnected        = "connected"
+	EventTxAccepted       = "tx_accepted"
+	EventBlockCommitted   = "block_committed"
+	EventUpgradeHalt      = "upgrade_halt"
+	EventUpgradeCompleted = "upgrade_completed"
 
 	eventSubscriberBuffer = 64
 )

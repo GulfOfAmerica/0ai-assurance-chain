@@ -345,6 +345,14 @@ const explorerHTML = `<!DOCTYPE html>
   </nav>
 
   <section id="tab-blocks" class="tab-panel active">
+    <div class="card" id="upgrade-plan-card">
+      <div class="card-head">
+        <h2 class="card-title">Upgrade Plan (/upgrade/plan)</h2>
+        <span id="upgrade-plan-badge" class="badge">No upgrade scheduled</span>
+      </div>
+      <div id="upgrade-plan-kv" class="kv-grid"></div>
+      <div class="table-wrap"><table id="tbl-upgrade-history"></table></div>
+    </div>
     <div class="card" id="fee-market-card">
       <div class="card-head">
         <h2 class="card-title">Fee Market (/fees)</h2>
@@ -737,7 +745,8 @@ const explorerHTML = `<!DOCTYPE html>
         fetchJSON("/policies").catch(function() { return { policies: [] }; }),
         fetchJSON("/modules").catch(function() { return { modules: [] }; }),
         fetchJSON("/modules/invariants").catch(function() { return { healthy: false, checked_at_height: 0, checks: [] }; }),
-        fetchJSON("/fees").catch(function() { return null; })
+        fetchJSON("/fees").catch(function() { return null; }),
+        fetchJSON("/upgrade/plan").catch(function() { return null; })
       ]);
 
       var st = results[0] || {};
@@ -874,6 +883,7 @@ const explorerHTML = `<!DOCTYPE html>
       }), "No equivocation evidence recorded");
 
       renderFeeMarket(results[28], denom);
+      renderUpgradePlan(results[29]);
 
       var peers = peersResp.peers || [];
       var configuredPeers = peersResp.configured_peers || [];
@@ -1316,6 +1326,54 @@ const explorerHTML = `<!DOCTYPE html>
     state.txType = "";
     refreshAll();
   });
+
+  function renderUpgradePlan(up) {
+    var badge = document.getElementById("upgrade-plan-badge");
+    if (!up) {
+      if (badge) {
+        badge.textContent = "Unavailable";
+        badge.className = "badge";
+      }
+      renderKV("upgrade-plan-kv", [["Status", "No upgrade plan data"]]);
+      renderTable("tbl-upgrade-history", ["Name", "Target", "Height", "Status"], []);
+      return;
+    }
+    var active = up.active_plan;
+    if (!active) {
+      if (badge) {
+        badge.textContent = "No upgrade scheduled";
+        badge.className = "badge badge-green";
+      }
+      renderKV("upgrade-plan-kv", [
+        ["Status", "No upgrade scheduled"],
+        ["Current Height", fmtNum(up.current_height)],
+        ["Current Version", up.current_version || "-"],
+        ["History Count", fmtNum((up.history || []).length)]
+      ]);
+    } else {
+      if (badge) {
+        if (up.halt_required) {
+          badge.textContent = "HALT REQUIRED: " + active.target_version + " @ #" + fmtNum(active.upgrade_height);
+          badge.className = "badge badge-red";
+        } else {
+          badge.textContent = "Scheduled: " + active.target_version + " @ #" + fmtNum(active.upgrade_height) + " (" + fmtNum(up.blocks_remaining) + " left)";
+          badge.className = "badge badge-amber";
+        }
+      }
+      renderKV("upgrade-plan-kv", [
+        ["Plan Name", active.name || "-"],
+        ["Target Version", active.target_version || "-"],
+        ["Upgrade Height", fmtNum(active.upgrade_height)],
+        ["Blocks Remaining", fmtNum(up.blocks_remaining)],
+        ["Halt Required", up.halt_required ? "YES" : "No"],
+        ["Current Version", up.current_version || "-"]
+      ]);
+    }
+    var hist = (up.history || []).slice(-10).reverse().map(function(h) {
+      return [h.name || "-", h.target_version || "-", fmtNum(h.upgrade_height), h.status || "-"];
+    });
+    renderTable("tbl-upgrade-history", ["Name", "Target", "Height", "Status"], hist);
+  }
 
   function renderFeeMarket(fees, denom) {
     var badge = document.getElementById("fee-market-badge");

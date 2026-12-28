@@ -167,6 +167,9 @@ func (n *Node) checkpointContextAt(height uint64) (checkpointContext, bool, erro
 			break
 		}
 		commitVals = cloneValidatorMap(state.Validators)
+		if b.Header.Height > 0 {
+			state.CompleteActiveUpgrade(state.Height)
+		}
 		for _, tx := range b.Transactions {
 			if err := state.ApplyTransaction(tx, b.Header.Height, b.Header.Timestamp); err != nil {
 				return checkpointContext{}, true, fmt.Errorf("replay block %d: %w", b.Header.Height, err)

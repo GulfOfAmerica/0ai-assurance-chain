@@ -483,6 +483,10 @@ type ChainState struct {
 
 	// Optional v2.4.0 cumulative burned priority fees, committed to the state root only once > 0.
 	BurnedFees uint64 `json:"burned_fees,omitempty"`
+
+	// Optional v2.5.0 governance-scheduled upgrade plan and history, committed to the state root only when non-nil/non-empty.
+	ActiveUpgradePlan *UpgradePlan  `json:"active_upgrade_plan,omitempty"`
+	UpgradeHistory    []UpgradePlan `json:"upgrade_history,omitempty"`
 }
 
 // StateRoot computes a deterministic SHA-256 commitment over the entire ChainState
@@ -582,6 +586,8 @@ func (s *ChainState) StateRoot() (string, error) {
 		StakingRewards     []StakingReward        `json:"staking_rewards,omitempty"`
 		Policies           []AssurancePolicy      `json:"policies,omitempty"`
 		BurnedFees         uint64                 `json:"burned_fees,omitempty"`
+		ActiveUpgradePlan  *UpgradePlan           `json:"active_upgrade_plan,omitempty"`
+		UpgradeHistory     []UpgradePlan          `json:"upgrade_history,omitempty"`
 	}{
 		ChainID:            s.ChainID,
 		BaseDenom:          s.BaseDenom,
@@ -613,6 +619,8 @@ func (s *ChainState) StateRoot() (string, error) {
 		StakingRewards:     sortedStakingRewards(s.StakingRewards),
 		Policies:           sortedPolicies(s.Policies),
 		BurnedFees:         s.BurnedFees,
+		ActiveUpgradePlan:  s.ActiveUpgradePlan,
+		UpgradeHistory:     s.UpgradeHistory,
 	}
 	raw, err := CanonicalJSON(canonical)
 	if err != nil {

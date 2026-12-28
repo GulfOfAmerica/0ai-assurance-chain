@@ -272,6 +272,28 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if parsed.path == "/upgrade/plan":
+            self._send(
+                200,
+                {
+                    "chain_id": "0ai-test-1",
+                    "current_height": 7,
+                    "current_version": "v2.5.0",
+                    "halt_required": False,
+                    "blocks_remaining": 3,
+                    "active_plan": {
+                        "name": "v2.6.0-hsm-sentry",
+                        "target_version": "v2.6.0",
+                        "upgrade_height": 10,
+                        "info": "HSM & sentry release",
+                        "proposal_id": 4,
+                        "scheduled_at_height": 6,
+                        "status": "scheduled",
+                    },
+                    "history": [],
+                },
+            )
+            return
         if parsed.path == "/fees":
             self._send(
                 200,
@@ -668,6 +690,24 @@ class MerkleProofTests(unittest.TestCase):
             rc = main(["--rpc", self.base_url, "--tx-hash", tx_hash, "tx-receipt"])
         self.assertEqual(rc, 0)
         self.assertEqual(json.loads(buf_rcpt.getvalue())["tx_hash"], tx_hash)
+
+
+    def test_v25_upgrade_plan_sdk_and_cli(self) -> None:
+        client = ChainRPCClient(self.base_url)
+        plan = client.upgrade_plan()
+        self.assertEqual(plan["current_version"], "v2.5.0")
+        self.assertFalse(plan["halt_required"])
+        self.assertEqual(plan["blocks_remaining"], 3)
+        self.assertEqual(plan["active_plan"]["name"], "v2.6.0-hsm-sentry")
+        self.assertEqual(plan["active_plan"]["target_version"], "v2.6.0")
+        self.assertEqual(plan["active_plan"]["upgrade_height"], 10)
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = main(["--rpc", self.base_url, "upgrade-plan"])
+        self.assertEqual(rc, 0)
+        parsed = json.loads(buf.getvalue())
+        self.assertEqual(parsed["active_plan"]["status"], "scheduled")
 
 
 class WebhookSignatureTests(unittest.TestCase):

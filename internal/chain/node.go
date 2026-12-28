@@ -24,25 +24,26 @@ type TxLocation struct {
 
 // NodeStatus summarizes live node, P2P, and BFT consensus state for RPC and CLI queries.
 type NodeStatus struct {
-	Version           string `json:"version,omitempty"`
-	Commit            string `json:"commit,omitempty"`
-	ChainID           string `json:"chain_id"`
-	BaseDenom         string `json:"base_denom"`
-	GenesisHash       string `json:"genesis_hash"`
-	Height            uint64 `json:"height"`
-	LastBlockHash     string `json:"last_block_hash"`
-	StateRoot         string `json:"state_root"`
-	Proposer          string `json:"proposer"`
-	NextProposer      string `json:"next_proposer"`
-	P2PURL            string `json:"p2p_url,omitempty"`
-	PeerCount         int    `json:"peer_count"`
-	TotalVotingPower  uint64 `json:"total_voting_power"`
-	QuorumVotingPower uint64 `json:"quorum_voting_power"`
-	MempoolSize       int    `json:"mempool_size"`
-	AccountCount      int    `json:"account_count"`
-	ValidatorCount    int    `json:"validator_count"`
-	ProposalCount     int    `json:"proposal_count"`
-	AttestationCount  int    `json:"attestation_count"`
+	Version             string `json:"version,omitempty"`
+	Commit              string `json:"commit,omitempty"`
+	ChainID             string `json:"chain_id"`
+	BaseDenom           string `json:"base_denom"`
+	GenesisHash         string `json:"genesis_hash"`
+	Height              uint64 `json:"height"`
+	LastBlockHash       string `json:"last_block_hash"`
+	StateRoot           string `json:"state_root"`
+	Proposer            string `json:"proposer"`
+	NextProposer        string `json:"next_proposer"`
+	P2PURL              string `json:"p2p_url,omitempty"`
+	PeerCount           int    `json:"peer_count"`
+	TotalVotingPower    uint64 `json:"total_voting_power"`
+	QuorumVotingPower   uint64 `json:"quorum_voting_power"`
+	MempoolSize         int    `json:"mempool_size"`
+	AccountCount        int    `json:"account_count"`
+	ValidatorCount      int    `json:"validator_count"`
+	ProposalCount       int    `json:"proposal_count"`
+	AttestationCount    int    `json:"attestation_count"`
+	UpgradeHaltRequired bool   `json:"upgrade_halt_required,omitempty"`
 }
 
 // ServeOptions configures the RPC server, optional dedicated P2P server, peers/seeds, and block interval.
@@ -85,6 +86,9 @@ type Node struct {
 
 	webhooksMu sync.Mutex
 	webhooks   *WebhookDispatcher
+
+	softwareVersion          string
+	upgradeHaltEmittedHeight uint64
 }
 
 // OpenNode opens and verifies an initialized chain directory and constructs a runnable Node.
@@ -148,26 +152,31 @@ func (n *Node) Status() (NodeStatus, error) {
 	nextProp, _ := SelectProposer(n.state.Validators, n.state.Height+1, n.round)
 
 	ver, cmt := GetBuildInfo()
+	if strings.TrimSpace(n.softwareVersion) != "" {
+		ver = strings.TrimSpace(n.softwareVersion)
+	}
+	haltReq, _ := n.upgradeHaltRequiredLocked()
 	return NodeStatus{
-		Version:           ver,
-		Commit:            cmt,
-		ChainID:           n.state.ChainID,
-		BaseDenom:         n.state.BaseDenom,
-		GenesisHash:       n.genesisHash,
-		Height:            n.state.Height,
-		LastBlockHash:     n.state.LastBlockHash,
-		StateRoot:         root,
-		Proposer:          n.proposer.Address,
-		NextProposer:      nextProp.Address,
-		P2PURL:            n.p2pURL,
-		PeerCount:         len(n.peers),
-		TotalVotingPower:  totalPower,
-		QuorumVotingPower: quorumPower,
-		MempoolSize:       len(n.mempool),
-		AccountCount:      len(n.state.Accounts),
-		ValidatorCount:    len(n.state.Validators),
-		ProposalCount:     len(n.state.Proposals),
-		AttestationCount:  len(n.state.Attestations),
+		Version:             ver,
+		Commit:              cmt,
+		ChainID:             n.state.ChainID,
+		BaseDenom:           n.state.BaseDenom,
+		GenesisHash:         n.genesisHash,
+		Height:              n.state.Height,
+		LastBlockHash:       n.state.LastBlockHash,
+		StateRoot:           root,
+		Proposer:            n.proposer.Address,
+		NextProposer:        nextProp.Address,
+		P2PURL:              n.p2pURL,
+		PeerCount:           len(n.peers),
+		TotalVotingPower:    totalPower,
+		QuorumVotingPower:   quorumPower,
+		MempoolSize:         len(n.mempool),
+		AccountCount:        len(n.state.Accounts),
+		ValidatorCount:      len(n.state.Validators),
+		ProposalCount:       len(n.state.Proposals),
+		AttestationCount:    len(n.state.Attestations),
+		UpgradeHaltRequired: haltReq,
 	}, nil
 }
 
@@ -192,6 +201,7 @@ func (n *Node) SubmitTx(tx Transaction) (string, error) {
 
 	// Simulate pending mempool + incoming tx in deterministic priority order on cloned state.
 	sim := n.state.Clone()
+	sim.CompleteActiveUpgrade(n.state.Height)
 	nextHeight := n.state.Height + 1
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, pending := range OrderMempoolForBlock(n.mempool) {
@@ -227,6 +237,13 @@ func (n *Node) ProduceBlock(allowEmpty bool) (*Block, error) {
 // ProduceBlockAtRound proposes and finalizes a block for (localHeight+1, round) if this node is the expected proposer.
 func (n *Node) ProduceBlockAtRound(allowEmpty bool, round uint32) (*Block, error) {
 	n.mu.RLock()
+	if halt, plan := n.upgradeHaltRequiredLocked(); halt {
+		curHeight := n.state.Height
+		curVer := n.softwareVersionLocked()
+		n.mu.RUnlock()
+		n.emitUpgradeHaltOnce(*plan, curHeight, curVer)
+		return nil, &UpgradeHaltError{Plan: *plan, CurrentHeight: curHeight, CurrentVersion: curVer}
+	}
 	if !allowEmpty && len(n.mempool) == 0 {
 		n.mu.RUnlock()
 		return nil, nil
@@ -247,6 +264,7 @@ func (n *Node) ProduceBlockAtRound(allowEmpty bool, round uint32) (*Block, error
 
 	blockTime := time.Now().UTC().Format(time.RFC3339Nano)
 	nextState := n.state.Clone()
+	nextState.CompleteActiveUpgrade(n.state.Height)
 	memSnapshot := make([]Transaction, len(n.mempool))
 	copy(memSnapshot, n.mempool)
 	prevHash := n.state.LastBlockHash
@@ -988,6 +1006,7 @@ func (n *Node) HTTPHandler() http.Handler {
 	n.registerAuditPipelineRoutes(mux)
 	n.registerFeeRoutes(mux)
 	n.registerReceiptRoutes(mux)
+	n.registerUpgradeRoutes(mux)
 
 	return n.wrapSecurity(mux)
 }

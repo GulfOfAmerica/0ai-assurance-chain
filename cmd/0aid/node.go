@@ -266,7 +266,7 @@ func runNode(args []string) error {
 
 func runTx(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: 0aid tx <receipt|transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service|multisig-create|multisig-propose|multisig-approve|delegate|undelegate|claim-rewards|policy-set> [flags]")
+		return errors.New("usage: 0aid tx <receipt|transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|upgrade-propose|upgrade-cancel|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service|multisig-create|multisig-propose|multisig-approve|delegate|undelegate|claim-rewards|policy-set> [flags]")
 	}
 	sub := args[0]
 	if sub == "receipt" {
@@ -325,18 +325,23 @@ func runTx(args []string) error {
 		version             *string
 		uphold              *bool
 
-		msID          *string
-		msOwners      *string
-		msThreshold   *uint64
-		msProposalID  *string
-		stakingVal    *string
-		policyName    *string
-		policyService *string
-		policyAttest  *bool
-		policyCrit    *bool
-		policyHigh    *bool
-		policyMaxOpen *uint64
-		policyEnabled *bool
+		msID            *string
+		msOwners        *string
+		msThreshold     *uint64
+		msProposalID    *string
+		stakingVal      *string
+		policyName      *string
+		policyService   *string
+		policyAttest    *bool
+		policyCrit      *bool
+		policyHigh      *bool
+		policyMaxOpen   *uint64
+		policyEnabled   *bool
+		upgradeName     *string
+		targetVersion   *string
+		upgradeHeight   *uint64
+		upgradeInfo     *string
+		upgradeChecksum *string
 	)
 
 	switch sub {
@@ -368,6 +373,26 @@ func runTx(args []string) error {
 		signersCSV = fs.String("signers", "", "signer_rotation: comma-separated signer IDs")
 		policyDigest = fs.String("policy-digest", "", "signer_rotation: checkpoint signer policy digest")
 		receiptID = fs.String("receipt-id", "", "signer_rotation: rotation receipt ID")
+		upgradeName = fs.String("upgrade-name", "", "schedule_upgrade: upgrade plan name")
+		targetVersion = fs.String("target-version", "", "schedule_upgrade: target binary version (e.g. v2.6.0)")
+		upgradeHeight = fs.Uint64("upgrade-height", 0, "schedule_upgrade: coordinated halt height")
+		upgradeInfo = fs.String("upgrade-info", "", "schedule_upgrade: optional release notes or URL")
+		upgradeChecksum = fs.String("upgrade-checksum", "", "schedule_upgrade: optional SHA256 hex digest")
+	case "upgrade-propose":
+		title = fs.String("title", "", "proposal title (defaults to upgrade name)")
+		description = fs.String("description", "", "proposal description")
+		house = fs.String("house", chain.HouseTokenHouse, "governance house (token_house|safety_council)")
+		deposit = fs.Uint64("deposit", chain.DefaultProposalBond, "proposal deposit in base denom")
+		upgradeName = fs.String("name", "", "upgrade plan name (e.g. v2.6.0-hsm-sentry)")
+		targetVersion = fs.String("target-version", "", "target binary version (e.g. v2.6.0)")
+		upgradeHeight = fs.Uint64("height", 0, "coordinated halt height (must be > current height)")
+		upgradeInfo = fs.String("info", "", "optional release notes or URL")
+		upgradeChecksum = fs.String("checksum", "", "optional SHA256 hex digest")
+	case "upgrade-cancel":
+		title = fs.String("title", "Cancel scheduled upgrade", "proposal title")
+		description = fs.String("description", "", "proposal description / reason")
+		house = fs.String("house", chain.HouseTokenHouse, "governance house (token_house|safety_council)")
+		deposit = fs.Uint64("deposit", chain.DefaultProposalBond, "proposal deposit in base denom")
 	case "gov-vote":
 		proposalID = fs.Uint64("proposal-id", 0, "proposal ID")
 		option = fs.String("option", "", "vote option (yes|no|abstain|veto)")
@@ -495,13 +520,18 @@ func runTx(args []string) error {
 		var action *chain.GovernanceAction
 		if act := strings.TrimSpace(*actionType); act != "" {
 			action = &chain.GovernanceAction{
-				Type:         act,
-				Recipient:    *recipient,
-				Amount:       *amount,
-				Reason:       *reason,
-				Signers:      splitCSV(*signersCSV),
-				PolicyDigest: *policyDigest,
-				ReceiptID:    *receiptID,
+				Type:            act,
+				Recipient:       *recipient,
+				Amount:          *amount,
+				Reason:          *reason,
+				Signers:         splitCSV(*signersCSV),
+				PolicyDigest:    *policyDigest,
+				ReceiptID:       *receiptID,
+				UpgradeName:     *upgradeName,
+				TargetVersion:   *targetVersion,
+				UpgradeHeight:   *upgradeHeight,
+				UpgradeInfo:     *upgradeInfo,
+				UpgradeChecksum: *upgradeChecksum,
 			}
 			if *paramProposalBond > 0 {
 				v := *paramProposalBond
@@ -541,6 +571,39 @@ func runTx(args []string) error {
 	case "gov-execute":
 		txType = chain.TxTypeGovExecute
 		payload = chain.GovExecutePayload{ProposalID: *proposalID}
+	case "upgrade-propose":
+		txType = chain.TxTypeGovPropose
+		propTitle := strings.TrimSpace(*title)
+		if propTitle == "" {
+			propTitle = "Schedule upgrade " + strings.TrimSpace(*upgradeName)
+		}
+		payload = chain.GovProposePayload{
+			Title:       propTitle,
+			Description: *description,
+			Category:    "upgrade",
+			House:       *house,
+			Deposit:     *deposit,
+			Action: &chain.GovernanceAction{
+				Type:            chain.GovActionScheduleUpgrade,
+				UpgradeName:     *upgradeName,
+				TargetVersion:   *targetVersion,
+				UpgradeHeight:   *upgradeHeight,
+				UpgradeInfo:     *upgradeInfo,
+				UpgradeChecksum: *upgradeChecksum,
+			},
+		}
+	case "upgrade-cancel":
+		txType = chain.TxTypeGovPropose
+		payload = chain.GovProposePayload{
+			Title:       *title,
+			Description: *description,
+			Category:    "upgrade",
+			House:       *house,
+			Deposit:     *deposit,
+			Action: &chain.GovernanceAction{
+				Type: chain.GovActionCancelUpgrade,
+			},
+		}
 	case "register-service":
 		txType = chain.TxTypeRegisterService
 		payload = chain.RegisterServicePayload{
