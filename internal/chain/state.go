@@ -135,6 +135,8 @@ func NewStateFromGenesis(g GenesisConfig) (*ChainState, error) {
 		Attestations:       make(map[string]*Attestation),
 		Services:           make(map[string]*ServiceRecord),
 		Releases:           make(map[string]*ReleaseRecord),
+		SecurityScopes:     make(map[string]SecurityScope),
+		SecurityFindings:   make(map[string]SecurityFinding),
 	}
 
 	for _, acc := range g.Accounts {
@@ -200,6 +202,8 @@ func (s *ChainState) Clone() *ChainState {
 		Attestations:       make(map[string]*Attestation, len(s.Attestations)),
 		Services:           make(map[string]*ServiceRecord, len(s.Services)),
 		Releases:           make(map[string]*ReleaseRecord, len(s.Releases)),
+		SecurityScopes:     make(map[string]SecurityScope, len(s.SecurityScopes)),
+		SecurityFindings:   make(map[string]SecurityFinding, len(s.SecurityFindings)),
 	}
 	for k, v := range s.FeeSplitBps {
 		cp.FeeSplitBps[k] = v
@@ -238,7 +242,35 @@ func (s *ChainState) Clone() *ChainState {
 		ac := *v
 		cp.Attestations[k] = &ac
 	}
+	for k, v := range s.SecurityScopes {
+		cp.SecurityScopes[k] = cloneSecurityScope(v)
+	}
+	for k, v := range s.SecurityFindings {
+		cp.SecurityFindings[k] = v
+	}
 	return cp
+}
+
+// UnmarshalJSON loads a ChainState and nil-safely initializes the optional
+// Milestone 6 security registries so v1.1.1 state.json files (which omit them) load cleanly.
+func (s *ChainState) UnmarshalJSON(data []byte) error {
+	type chainStateAlias ChainState
+	var decoded chainStateAlias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*s = ChainState(decoded)
+	s.ensureSecurityMaps()
+	return nil
+}
+
+func (s *ChainState) ensureSecurityMaps() {
+	if s.SecurityScopes == nil {
+		s.SecurityScopes = make(map[string]SecurityScope)
+	}
+	if s.SecurityFindings == nil {
+		s.SecurityFindings = make(map[string]SecurityFinding)
+	}
 }
 
 func (s *ChainState) getOrCreateAccount(addr string) *Account {
@@ -577,6 +609,18 @@ func (s *ChainState) ApplyTransaction(tx Transaction, blockHeight uint64, blockT
 		}
 	case TxTypeResolveAppeal:
 		if err := s.applyResolveAppeal(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxTypeRegisterScope:
+		if err := s.applyRegisterScope(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxTypeSubmitFinding:
+		if err := s.applySubmitFinding(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxTypeUpdateFindingStatus:
+		if err := s.applyUpdateFindingStatus(tx, sender, blockHeight); err != nil {
 			return err
 		}
 	default:

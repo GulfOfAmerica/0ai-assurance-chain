@@ -72,6 +72,10 @@ type Node struct {
 	p2pURL      string
 	round       uint32
 	httpClient  *http.Client
+
+	secMu    sync.Mutex
+	security NodeConfig
+	limiter  *IPRateLimiter
 }
 
 // OpenNode opens and verifies an initialized chain directory and constructs a runnable Node.
@@ -913,7 +917,9 @@ func (n *Node) HTTPHandler() http.Handler {
 		writeRPCJSON(w, http.StatusOK, report)
 	})
 
-	return mux
+	n.registerSecurityRoutes(mux)
+
+	return n.wrapSecurity(mux)
 }
 
 // Serve runs the HTTP JSON-RPC server (backward-compatible wrapper around ServeWithOptions).

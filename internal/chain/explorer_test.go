@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -199,5 +201,55 @@ func TestExplorerProxyReadOnlyAndProxying(t *testing.T) {
 		if r.StatusCode != http.StatusMethodNotAllowed {
 			t.Fatalf("%s %s status = %d, want 405", tc.method, tc.path, r.StatusCode)
 		}
+	}
+}
+
+func TestExplorerScriptHasNoUnescapedNewlinesAndPassesNodeCheck(t *testing.T) {
+	start := strings.Index(explorerHTML, "<script>")
+	end := strings.Index(explorerHTML, "</script>")
+	if start < 0 || end < 0 || end <= start {
+		t.Fatal("explorerHTML missing <script> block")
+	}
+	script := explorerHTML[start+len("<script>") : end]
+
+	for _, marker := range []string{".split(\"", ".join(\""} {
+		searchFrom := 0
+		for {
+			idx := strings.Index(script[searchFrom:], marker)
+			if idx < 0 {
+				break
+			}
+			abs := searchFrom + idx + len(marker)
+			closeIdx := strings.Index(script[abs:], "\"")
+			if closeIdx < 0 {
+				t.Fatalf("unterminated string after %s", marker)
+			}
+			literal := script[abs : abs+closeIdx]
+			if strings.Contains(literal, "\n") || strings.Contains(literal, "\r") {
+				t.Fatalf("unescaped literal newline inside %s...)", marker)
+			}
+			searchFrom = abs + closeIdx + 1
+		}
+	}
+
+	nodePath, err := exec.LookPath("node")
+	if err != nil {
+		t.Log("node not in PATH; skipping node --check")
+		return
+	}
+	tmp, err := os.CreateTemp(t.TempDir(), "explorer-*.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tmp.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	if err := tmp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(nodePath, "--check", tmp.Name())
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("node --check failed: %v\n%s", err, out)
 	}
 }

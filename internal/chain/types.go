@@ -451,6 +451,12 @@ type ChainState struct {
 	Attestations       map[string]*Attestation   `json:"attestations"`
 	Services           map[string]*ServiceRecord `json:"services"`
 	Releases           map[string]*ReleaseRecord `json:"releases"`
+
+	// Optional Milestone 6 security-assurance registries. omitempty keeps the
+	// serialized form of a v1.1.1 state (which has neither map) unchanged, and
+	// StateRoot commits to them only once at least one entry exists.
+	SecurityScopes   map[string]SecurityScope   `json:"security_scopes,omitempty"`
+	SecurityFindings map[string]SecurityFinding `json:"security_findings,omitempty"`
 }
 
 // StateRoot computes a deterministic SHA-256 commitment over the entire ChainState
@@ -516,6 +522,9 @@ func (s *ChainState) StateRoot() (string, error) {
 		releases = append(releases, *s.Releases[k])
 	}
 
+	securityScopes := sortedSecurityScopes(s.SecurityScopes)
+	securityFindings := sortedSecurityFindings(s.SecurityFindings)
+
 	canonical := struct {
 		ChainID            string                 `json:"chain_id"`
 		BaseDenom          string                 `json:"base_denom"`
@@ -537,6 +546,8 @@ func (s *ChainState) StateRoot() (string, error) {
 		Attestations       []Attestation          `json:"attestations"`
 		Services           []ServiceRecord        `json:"services"`
 		Releases           []ReleaseRecord        `json:"releases"`
+		SecurityScopes     []SecurityScope        `json:"security_scopes,omitempty"`
+		SecurityFindings   []SecurityFinding      `json:"security_findings,omitempty"`
 	}{
 		ChainID:            s.ChainID,
 		BaseDenom:          s.BaseDenom,
@@ -558,6 +569,8 @@ func (s *ChainState) StateRoot() (string, error) {
 		Attestations:       attestations,
 		Services:           services,
 		Releases:           releases,
+		SecurityScopes:     securityScopes,
+		SecurityFindings:   securityFindings,
 	}
 	raw, err := CanonicalJSON(canonical)
 	if err != nil {

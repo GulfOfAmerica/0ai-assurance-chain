@@ -333,6 +333,7 @@ const explorerHTML = `<!DOCTYPE html>
     <button type="button" class="tab-btn" data-tab="validators">Validators &amp; Consensus</button>
     <button type="button" class="tab-btn" data-tab="governance">Governance &amp; Signers</button>
     <button type="button" class="tab-btn" data-tab="registry">Service Registry &amp; Attestations</button>
+    <button type="button" class="tab-btn" data-tab="security">Security &amp; Audits</button>
     <button type="button" class="tab-btn" data-tab="snapshots">Snapshots &amp; Metrics</button>
   </nav>
 
@@ -399,6 +400,17 @@ const explorerHTML = `<!DOCTYPE html>
     </div>
   </section>
 
+  <section id="tab-security" class="tab-panel">
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Authorized Security-Testing Scopes (/security/scopes)</h2></div>
+      <div class="table-wrap"><table id="tbl-scopes"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Hash-Only CVD Findings (/security/findings)</h2></div>
+      <div class="table-wrap"><table id="tbl-findings"></table></div>
+    </div>
+  </section>
+
   <section id="tab-snapshots" class="tab-panel">
     <div class="card">
       <div class="card-head"><h2 class="card-title">Verifiable State Snapshots (/snapshots)</h2></div>
@@ -456,6 +468,22 @@ const explorerHTML = `<!DOCTYPE html>
     var cls = "badge";
     if (variant) cls += " badge-" + variant;
     return el("span", cls, text);
+  }
+
+  function severityVariant(s) {
+    var v = String(s || "").toLowerCase();
+    if (v === "critical" || v === "high") return "red";
+    if (v === "medium") return "amber";
+    if (v === "low") return "blue";
+    return "blue";
+  }
+
+  function findingStatusVariant(s) {
+    var v = String(s || "").toLowerCase();
+    if (v === "verified" || v === "patched") return "green";
+    if (v === "reported" || v === "triaged") return "amber";
+    if (v === "disputed") return "red";
+    return "blue";
   }
 
   function statusVariant(s) {
@@ -561,7 +589,9 @@ const explorerHTML = `<!DOCTYPE html>
         fetchJSON("/registry/releases"),
         fetchJSON("/attestations"),
         fetchJSON("/snapshots"),
-        fetchText("/metrics")
+        fetchText("/metrics"),
+        fetchJSON("/security/scopes"),
+        fetchJSON("/security/findings")
       ]);
 
       var st = results[0] || {};
@@ -578,6 +608,8 @@ const explorerHTML = `<!DOCTYPE html>
       var attsResp = results[11] || {};
       var snapsResp = results[12] || {};
       state.rawMetrics = results[13] || "";
+      var scopesResp = results[14] || {};
+      var findingsResp = results[15] || {};
 
       banner.style.display = "none";
       banner.textContent = "";
@@ -733,6 +765,39 @@ const explorerHTML = `<!DOCTYPE html>
           fmtNum(a.appeal_deadline_height)
         ];
       }), "No assurance attestations");
+
+      // Security & Audits
+      var scopes = scopesResp.scopes || [];
+      renderTable("tbl-scopes", ["Scope ID", "Service", "Title", "Owner", "Authorized Targets", "Out of Scope", "Rules Digest", "Max Bounty", "Status"], scopes.map(function(sc) {
+        return [
+          { mono: true, text: sc.scope_id || "-" },
+          { mono: true, text: sc.service_id || "-" },
+          sc.title || "-",
+          { mono: true, text: shortHash(sc.owner, 16), title: sc.owner },
+          (sc.authorized_targets || []).join(", ") || "-",
+          (sc.out_of_scope || []).join(", ") || "-",
+          { mono: true, text: shortHash(sc.rules_digest, 18), title: sc.rules_digest },
+          fmtNum(sc.max_bounty_u0aig) + " " + denom,
+          makeBadge(sc.status || "-", statusVariant(sc.status))
+        ];
+      }), "No authorized security scopes");
+
+      var findings = findingsResp.findings || [];
+      renderTable("tbl-findings", ["Finding ID", "Scope", "Severity", "Title", "CWE", "CVE", "Report Digest", "Status", "Patch Release", "Bounty Paid", "Researcher"], findings.map(function(f) {
+        return [
+          { mono: true, text: f.finding_id || "-" },
+          { mono: true, text: f.scope_id || "-" },
+          makeBadge(f.severity || "-", severityVariant(f.severity)),
+          f.title || "-",
+          f.cwe || "-",
+          f.cve || "-",
+          { mono: true, text: shortHash(f.report_digest, 18), title: f.report_digest },
+          makeBadge(f.status || "-", findingStatusVariant(f.status)),
+          { mono: true, text: f.patch_release_version || "-" },
+          fmtNum(f.bounty_paid_u0aig) + " " + denom,
+          { mono: true, text: shortHash(f.researcher, 16), title: f.researcher }
+        ];
+      }), "No CVD findings");
 
       // Snapshots & Metrics
       var snaps = snapsResp.snapshots || [];
