@@ -465,6 +465,10 @@ type ChainState struct {
 
 	// Optional Milestone 8 equivocation evidence, committed to the state root only once non-empty.
 	SlashingEvidence map[string]EquivocationEvidence `json:"slashing_evidence,omitempty"`
+
+	// Optional Milestone 10 multisig vaults, committed to the state root only once non-empty.
+	MultisigAccounts  map[string]MultisigAccount  `json:"multisig_accounts,omitempty"`
+	MultisigProposals map[string]MultisigProposal `json:"multisig_proposals,omitempty"`
 }
 
 // StateRoot computes a deterministic SHA-256 commitment over the entire ChainState
@@ -557,6 +561,8 @@ func (s *ChainState) StateRoot() (string, error) {
 		SecurityScopes     []SecurityScope        `json:"security_scopes,omitempty"`
 		SecurityFindings   []SecurityFinding      `json:"security_findings,omitempty"`
 		SlashingEvidence   []EquivocationEvidence `json:"slashing_evidence,omitempty"`
+		MultisigAccounts   []MultisigAccount      `json:"multisig_accounts,omitempty"`
+		MultisigProposals  []MultisigProposal     `json:"multisig_proposals,omitempty"`
 	}{
 		ChainID:            s.ChainID,
 		BaseDenom:          s.BaseDenom,
@@ -581,6 +587,8 @@ func (s *ChainState) StateRoot() (string, error) {
 		SecurityScopes:     securityScopes,
 		SecurityFindings:   securityFindings,
 		SlashingEvidence:   sortedSlashingEvidence(s.SlashingEvidence),
+		MultisigAccounts:   sortedMultisigAccounts(s.MultisigAccounts),
+		MultisigProposals:  sortedMultisigProposals(s.MultisigProposals),
 	}
 	raw, err := CanonicalJSON(canonical)
 	if err != nil {

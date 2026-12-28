@@ -339,6 +339,7 @@ const explorerHTML = `<!DOCTYPE html>
     <button type="button" class="tab-btn" data-tab="governance">Governance &amp; Signers</button>
     <button type="button" class="tab-btn" data-tab="registry">Service Registry &amp; Attestations</button>
     <button type="button" class="tab-btn" data-tab="security">Security &amp; Audits</button>
+    <button type="button" class="tab-btn" data-tab="multisig">Multisig &amp; Checkpoints</button>
     <button type="button" class="tab-btn" data-tab="snapshots">Snapshots &amp; Metrics</button>
   </nav>
 
@@ -453,6 +454,24 @@ const explorerHTML = `<!DOCTYPE html>
     </div>
   </section>
 
+  <section id="tab-multisig" class="tab-panel">
+    <div class="card">
+      <div class="card-head">
+        <h2 class="card-title">Latest BFT Checkpoint (/checkpoint/latest)</h2>
+        <button type="button" class="proof-btn" id="btn-copy-checkpoint">Copy Hash</button>
+      </div>
+      <div id="checkpoint-kv" class="kv-grid"></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">M-of-N Multisig Vaults (/multisig/accounts)</h2></div>
+      <div class="table-wrap"><table id="tbl-multisig-accounts"></table></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Multisig Spend Proposals (/multisig/proposals)</h2></div>
+      <div class="table-wrap"><table id="tbl-multisig-proposals"></table></div>
+    </div>
+  </section>
+
   <section id="tab-snapshots" class="tab-panel">
     <div class="card">
       <div class="card-head"><h2 class="card-title">Verifiable State Snapshots (/snapshots)</h2></div>
@@ -482,7 +501,8 @@ const explorerHTML = `<!DOCTYPE html>
     findings: [],
     findingSeverity: "",
     findingStatus: "",
-    denom: "u0aig"
+    denom: "u0aig",
+    checkpointHash: ""
   };
 
   function el(tag, className, text) {
@@ -639,7 +659,10 @@ const explorerHTML = `<!DOCTYPE html>
         fetchJSON("/security/scopes"),
         fetchJSON("/security/findings"),
         fetchJSON("/security/posture"),
-        fetchJSON("/slashing/evidence")
+        fetchJSON("/slashing/evidence"),
+        fetchJSON("/multisig/accounts").catch(function() { return { accounts: [] }; }),
+        fetchJSON("/multisig/proposals").catch(function() { return { proposals: [] }; }),
+        fetchJSON("/checkpoint/latest").catch(function() { return null; })
       ]);
 
       var st = results[0] || {};
@@ -856,6 +879,8 @@ const explorerHTML = `<!DOCTYPE html>
       state.findings = findingsResp.findings || [];
       renderFindings();
 
+      renderMultisig(results[18] || {}, results[19] || {}, results[20], denom);
+
   function renderPosture(posture) {
     posture = posture || {};
     var denom = state.denom || "u0aig";
@@ -947,6 +972,52 @@ const explorerHTML = `<!DOCTYPE html>
     }
   }
 
+  function renderMultisig(accountsResp, proposalsResp, checkpoint, denom) {
+    var cp = checkpoint || {};
+    state.checkpointHash = cp.checkpoint_hash || "";
+    var signers = "none (genesis/single-node)";
+    if (cp.commit && cp.commit.votes) {
+      signers = cp.commit.votes.length + " signer" + (cp.commit.votes.length === 1 ? "" : "s") + " (round " + (cp.commit.round || 0) + ")";
+    }
+    renderKV("checkpoint-kv", [
+      ["Height", checkpoint ? fmtNum(cp.height) : "-"],
+      ["Signer Epoch", checkpoint ? fmtNum(cp.signer_epoch) : "-"],
+      ["Checkpoint Hash", cp.checkpoint_hash || "-"],
+      ["State Root", cp.state_root || "-"],
+      ["Validator Set Hash", cp.validator_set_hash || "-"],
+      ["BFT Commit Signers", checkpoint ? signers : "-"],
+      ["Node Signer", cp.node_signer || "-"]
+    ]);
+
+    var accounts = accountsResp.accounts || [];
+    renderTable("tbl-multisig-accounts", ["ID", "Address", "Balance", "Threshold", "Owners"], accounts.map(function(a) {
+      var owners = a.owners || [];
+      return [
+        { mono: true, text: a.multisig_id || "-" },
+        { mono: true, text: a.address || "-", title: a.address },
+        fmtNum(a.balance) + " " + denom,
+        fmtNum(a.threshold) + " / " + owners.length,
+        { mono: true, text: owners.map(function(o) { return shortHash(o, 14); }).join(", ") || "-", title: owners.join(", ") }
+      ];
+    }), "No multisig vaults");
+
+    var thresholds = {};
+    accounts.forEach(function(a) { thresholds[a.multisig_id] = a.threshold; });
+    var proposals = proposalsResp.proposals || [];
+    renderTable("tbl-multisig-proposals", ["ID", "Vault", "Recipient", "Amount", "Approvals", "Status"], proposals.map(function(pr) {
+      var approvals = (pr.approvals || []).length;
+      var need = thresholds[pr.multisig_id];
+      return [
+        { mono: true, text: pr.proposal_id || "-" },
+        { mono: true, text: pr.multisig_id || "-" },
+        { mono: true, text: shortHash(pr.recipient, 16), title: pr.recipient },
+        fmtNum(pr.amount) + " " + denom,
+        approvals + " / " + (need === undefined ? "?" : need),
+        makeBadge(pr.status || "-", pr.status === "executed" ? "green" : statusVariant(pr.status))
+      ];
+    }), "No multisig spend proposals");
+  }
+
   // Tab switching
   document.querySelectorAll(".tab-btn").forEach(function(btn) {
     btn.addEventListener("click", function() {
@@ -991,6 +1062,14 @@ const explorerHTML = `<!DOCTYPE html>
   });
 
   document.getElementById("metrics-filter").addEventListener("input", renderMetrics);
+
+  document.getElementById("btn-copy-checkpoint").addEventListener("click", function(e) {
+    if (!state.checkpointHash || !navigator.clipboard) return;
+    navigator.clipboard.writeText(state.checkpointHash).then(function() {
+      e.target.textContent = "Copied";
+      setTimeout(function() { e.target.textContent = "Copy Hash"; }, 1200);
+    }).catch(function() {});
+  });
 
   document.getElementById("finding-filter-severity").addEventListener("change", function(e) {
     state.findingSeverity = e.target.value || "";

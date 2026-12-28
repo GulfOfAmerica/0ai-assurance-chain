@@ -138,6 +138,8 @@ func NewStateFromGenesis(g GenesisConfig) (*ChainState, error) {
 		SecurityScopes:     make(map[string]SecurityScope),
 		SecurityFindings:   make(map[string]SecurityFinding),
 		SlashingEvidence:   make(map[string]EquivocationEvidence),
+		MultisigAccounts:   make(map[string]MultisigAccount),
+		MultisigProposals:  make(map[string]MultisigProposal),
 	}
 
 	for _, acc := range g.Accounts {
@@ -206,6 +208,8 @@ func (s *ChainState) Clone() *ChainState {
 		SecurityScopes:     make(map[string]SecurityScope, len(s.SecurityScopes)),
 		SecurityFindings:   make(map[string]SecurityFinding, len(s.SecurityFindings)),
 		SlashingEvidence:   make(map[string]EquivocationEvidence, len(s.SlashingEvidence)),
+		MultisigAccounts:   make(map[string]MultisigAccount, len(s.MultisigAccounts)),
+		MultisigProposals:  make(map[string]MultisigProposal, len(s.MultisigProposals)),
 	}
 	for k, v := range s.FeeSplitBps {
 		cp.FeeSplitBps[k] = v
@@ -253,6 +257,12 @@ func (s *ChainState) Clone() *ChainState {
 	for k, v := range s.SlashingEvidence {
 		cp.SlashingEvidence[k] = v
 	}
+	for k, v := range s.MultisigAccounts {
+		cp.MultisigAccounts[k] = cloneMultisigAccount(v)
+	}
+	for k, v := range s.MultisigProposals {
+		cp.MultisigProposals[k] = cloneMultisigProposal(v)
+	}
 	return cp
 }
 
@@ -277,6 +287,7 @@ func (s *ChainState) ensureSecurityMaps() {
 		s.SecurityFindings = make(map[string]SecurityFinding)
 	}
 	s.ensureSlashingMap()
+	s.ensureMultisigMaps()
 }
 
 func (s *ChainState) getOrCreateAccount(addr string) *Account {
@@ -645,6 +656,18 @@ func (s *ChainState) ApplyTransaction(tx Transaction, blockHeight uint64, blockT
 		}
 	case TxTypeUnjailValidator:
 		if err := s.applyUnjailValidator(tx); err != nil {
+			return err
+		}
+	case TxTypeMultisigCreate:
+		if err := s.applyMultisigCreate(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxTypeMultisigPropose:
+		if err := s.applyMultisigPropose(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxTypeMultisigApprove:
+		if err := s.applyMultisigApprove(tx, sender, blockHeight); err != nil {
 			return err
 		}
 	default:

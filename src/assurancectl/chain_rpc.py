@@ -178,6 +178,27 @@ class ChainRPCClient:
             raise ValueError("tx_hash is required")
         return self._get("/proof/tx", {"hash": cleaned})
 
+    def get_multisig_accounts(self) -> dict[str, Any]:
+        """List on-chain M-of-N multisig vaults with their live balances."""
+        return self._get("/multisig/accounts")
+
+    def get_multisig_proposals(
+        self,
+        multisig_id: str | None = None,
+        status: str | None = None,
+    ) -> dict[str, Any]:
+        """List multisig spend proposals, optionally filtered by vault or status."""
+        return self._get("/multisig/proposals", {"multisig_id": multisig_id or "", "status": status or ""})
+
+    def get_latest_checkpoint(self, height: int | None = None) -> dict[str, Any]:
+        """Fetch the latest portable signed checkpoint, or the checkpoint at a specific height."""
+        params: dict[str, str] = {}
+        if height is not None:
+            if height < 0:
+                raise ValueError("height must be >= 0")
+            params["height"] = str(height)
+        return self._get("/checkpoint/latest", params)
+
     def readiness(self) -> dict[str, Any]:
         """Aggregate live chain health, governance, registry, and cryptographic verification into a readiness report."""
         st = self.status()

@@ -60,6 +60,24 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
                 ],
             },
         }
+        if parsed.path == "/multisig/accounts":
+            self._send(200, {"accounts": [{"multisig_id": "vault-1", "threshold": 2, "balance": 500}]})
+            return
+        if parsed.path == "/multisig/proposals":
+            proposals = [
+                {"proposal_id": "spend-1", "multisig_id": "vault-1", "status": "pending"},
+                {"proposal_id": "spend-2", "multisig_id": "vault-1", "status": "executed"},
+                {"proposal_id": "spend-3", "multisig_id": "vault-2", "status": "pending"},
+            ]
+            for key in ("multisig_id", "status"):
+                if qs.get(key, [""])[0]:
+                    proposals = [x for x in proposals if x[key] == qs[key][0]]
+            self._send(200, {"proposals": proposals})
+            return
+        if parsed.path == "/checkpoint/latest":
+            height = int(qs.get("height", ["3"])[0])
+            self._send(200, {"chain_id": "0ai-assurance-1", "height": height, "checkpoint_hash": f"cp{height}"})
+            return
         if parsed.path == "/proof/tx":
             if qs.get("hash", [""])[0] == "tx-proof":
                 self._send(200, {"proof": {"tx_hash": "tx-proof"}, "verified": True})
@@ -319,6 +337,20 @@ class MerkleProofTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 404)
         with self.assertRaises(ValueError):
             client.get_tx_proof("  ")
+
+    def test_multisig_and_checkpoint_endpoints(self) -> None:
+        client = ChainRPCClient(self.base_url)
+        accounts = client.get_multisig_accounts()
+        self.assertEqual(accounts["accounts"][0]["multisig_id"], "vault-1")
+        self.assertEqual(len(client.get_multisig_proposals()["proposals"]), 3)
+        self.assertEqual(len(client.get_multisig_proposals(status="pending")["proposals"]), 2)
+        filtered = client.get_multisig_proposals(multisig_id="vault-2", status="pending")["proposals"]
+        self.assertEqual([p["proposal_id"] for p in filtered], ["spend-3"])
+        self.assertEqual(client.get_latest_checkpoint()["height"], 3)
+        self.assertEqual(client.get_latest_checkpoint(height=0)["checkpoint_hash"], "cp0")
+        self.assertEqual(client.get_latest_checkpoint(height=2)["height"], 2)
+        with self.assertRaises(ValueError):
+            client.get_latest_checkpoint(height=-1)
 
 
 if __name__ == "__main__":

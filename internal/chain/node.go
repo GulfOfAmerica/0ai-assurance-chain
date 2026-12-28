@@ -932,6 +932,8 @@ func (n *Node) HTTPHandler() http.Handler {
 	n.registerSlashingRoutes(mux)
 	n.registerEventRoutes(mux)
 	n.registerProofRoutes(mux)
+	n.registerMultisigRoutes(mux)
+	n.registerCheckpointRoutes(mux)
 
 	return n.wrapSecurity(mux)
 }
