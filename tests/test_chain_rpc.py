@@ -272,6 +272,23 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if parsed.path == "/validators/key-rotations":
+            self._send(
+                200,
+                {
+                    "rotations": [
+                        {
+                            "validator": "0ai1val0000000000000000000000000000000001",
+                            "old_pub_key": "a" * 64,
+                            "new_pub_key": "b" * 64,
+                            "height": 42,
+                            "tx_hash": "c" * 64,
+                            "reason": "scheduled quarterly HSM key rotation",
+                        }
+                    ]
+                },
+            )
+            return
         if parsed.path == "/upgrade/plan":
             self._send(
                 200,
@@ -708,6 +725,21 @@ class MerkleProofTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         parsed = json.loads(buf.getvalue())
         self.assertEqual(parsed["active_plan"]["status"], "scheduled")
+
+    def test_validator_key_rotations_and_cli(self) -> None:
+        client = ChainRPCClient(self.base_url)
+        res = client.validator_key_rotations()
+        self.assertEqual(len(res["rotations"]), 1)
+        self.assertEqual(res["rotations"][0]["height"], 42)
+        self.assertEqual(res["rotations"][0]["reason"], "scheduled quarterly HSM key rotation")
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = main(["--rpc", self.base_url, "validator-key-rotations"])
+        self.assertEqual(rc, 0)
+        parsed = json.loads(buf.getvalue())
+        self.assertEqual(len(parsed["rotations"]), 1)
+        self.assertEqual(parsed["rotations"][0]["new_pub_key"], "b" * 64)
 
 
 class WebhookSignatureTests(unittest.TestCase):

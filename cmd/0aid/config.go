@@ -19,6 +19,10 @@ func runConfig(args []string) error {
 		profile := fs.String("profile", chain.ProfileDev, "config profile: dev, testnet, or mainnet")
 		out := fs.String("out", "", "output node config JSON file path")
 		chainID := fs.String("chain-id", "", "optional chain ID override")
+		role := fs.String("role", "", "optional node role: validator, sentry, or full")
+		privatePeersCSV := fs.String("private-peers", "", "optional comma-separated private peer P2P URLs")
+		disablePEX := fs.Bool("disable-pex", false, "disable periodic peer exchange (PEX)")
+		signerSocket := fs.String("signer-socket", "", "optional Unix domain socket path for external signer daemon")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -28,6 +32,22 @@ func runConfig(args []string) error {
 		}
 		if strings.TrimSpace(*chainID) != "" {
 			cfg.ChainID = strings.TrimSpace(*chainID)
+		}
+		if strings.TrimSpace(*role) != "" {
+			normRole, rerr := chain.NormalizeNodeRole(*role)
+			if rerr != nil {
+				return rerr
+			}
+			cfg.Role = normRole
+		}
+		if pp := splitCSV(*privatePeersCSV); len(pp) > 0 {
+			cfg.PrivatePeers = pp
+		}
+		if *disablePEX {
+			cfg.DisablePEX = true
+		}
+		if strings.TrimSpace(*signerSocket) != "" {
+			cfg.SignerSocket = strings.TrimSpace(*signerSocket)
 		}
 		if err := chain.ValidateValidatorValidatorNodeConfig(cfg); err != nil {
 			return err

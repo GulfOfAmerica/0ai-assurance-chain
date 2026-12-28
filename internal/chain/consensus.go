@@ -106,14 +106,26 @@ func PrecommitSignBytes(chainID string, height uint64, round uint32, blockHash s
 
 // SignPrecommit creates and signs a PrecommitVote for (chainID, height, round, blockHash).
 func SignPrecommit(chainID string, height uint64, round uint32, blockHash string, kp KeyPair) (PrecommitVote, error) {
+	return SignPrecommitWithSigner(chainID, height, round, blockHash, kp.Address, NewLocalSigner(kp))
+}
+
+// SignPrecommitWithSigner creates and signs a PrecommitVote using a pluggable ConsensusSigner.
+// validatorAddr is the validator's permanent on-chain address (stable across consensus key rotations).
+func SignPrecommitWithSigner(chainID string, height uint64, round uint32, blockHash string, validatorAddr string, signer ConsensusSigner) (PrecommitVote, error) {
+	if signer == nil {
+		return PrecommitVote{}, errors.New("precommit signer is required")
+	}
 	if strings.TrimSpace(chainID) == "" {
 		return PrecommitVote{}, errors.New("precommit chain_id is required")
 	}
 	if strings.TrimSpace(blockHash) == "" {
 		return PrecommitVote{}, errors.New("precommit block_hash is required")
 	}
+	if strings.TrimSpace(validatorAddr) == "" {
+		validatorAddr = signer.Address()
+	}
 	msg := PrecommitSignBytes(chainID, height, round, blockHash)
-	sig, err := SignBytes(kp.PrivateKey, msg)
+	sig, err := SignHexWithSigner(signer, msg)
 	if err != nil {
 		return PrecommitVote{}, err
 	}
@@ -122,8 +134,8 @@ func SignPrecommit(chainID string, height uint64, round uint32, blockHash string
 		Height:    height,
 		Round:     round,
 		BlockHash: blockHash,
-		Validator: kp.Address,
-		PubKey:    kp.PubKeyHex(),
+		Validator: validatorAddr,
+		PubKey:    signer.PubKeyHex(),
 		Signature: sig,
 	}, nil
 }
@@ -133,12 +145,8 @@ func (v PrecommitVote) Verify() error {
 	if err := ValidateAddress(v.Validator); err != nil {
 		return fmt.Errorf("invalid vote validator address: %w", err)
 	}
-	pub, err := ParsePubKeyHex(v.PubKey)
-	if err != nil {
+	if _, err := ParsePubKeyHex(v.PubKey); err != nil {
 		return fmt.Errorf("invalid vote public key: %w", err)
-	}
-	if AddressFromPubKey(pub) != v.Validator {
-		return errors.New("precommit validator address does not match public key")
 	}
 	msg := PrecommitSignBytes(v.ChainID, v.Height, v.Round, v.BlockHash)
 	if err := VerifyBytes(v.PubKey, msg, v.Signature); err != nil {

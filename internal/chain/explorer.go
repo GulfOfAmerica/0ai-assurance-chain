@@ -280,6 +280,8 @@ const explorerHTML = `<!DOCTYPE html>
     <span id="hdr-chain-id" class="badge badge-blue">loading...</span>
     <span id="hdr-version" class="badge" title="Node release version" style="display:none"></span>
     <span id="hdr-status" class="badge badge-green">ACTIVE</span>
+    <span id="hdr-role" class="badge" title="Node operational role" style="display:none"></span>
+    <span id="hdr-signer" class="badge" title="Consensus signer backend" style="display:none"></span>
     <span id="sse-badge" class="badge" title="Live Server-Sent Events stream">SSE: connecting</span>
   </div>
   <div class="controls">
@@ -421,6 +423,13 @@ const explorerHTML = `<!DOCTYPE html>
     <div class="card">
       <div class="card-head"><h2 class="card-title">Validators</h2></div>
       <div class="table-wrap"><table id="tbl-validators"></table></div>
+    </div>
+    <div class="card" id="key-rotations-card">
+      <div class="card-head">
+        <h2 class="card-title">Validator Key Rotations (/validators/key-rotations)</h2>
+        <span id="key-rotations-badge" class="badge badge-blue">Rotations: 0</span>
+      </div>
+      <div class="table-wrap"><table id="tbl-key-rotations"></table></div>
     </div>
     <div class="card">
       <div class="card-head"><h2 class="card-title">Slashing &amp; Equivocation Evidence</h2><span id="slashing-summary" class="badge badge-blue">Total slashed: 0</span></div>
@@ -746,7 +755,8 @@ const explorerHTML = `<!DOCTYPE html>
         fetchJSON("/modules").catch(function() { return { modules: [] }; }),
         fetchJSON("/modules/invariants").catch(function() { return { healthy: false, checked_at_height: 0, checks: [] }; }),
         fetchJSON("/fees").catch(function() { return null; }),
-        fetchJSON("/upgrade/plan").catch(function() { return null; })
+        fetchJSON("/upgrade/plan").catch(function() { return null; }),
+        fetchJSON("/validators/key-rotations").catch(function() { return { rotations: [] }; })
       ]);
 
       var st = results[0] || {};
@@ -788,6 +798,26 @@ const explorerHTML = `<!DOCTYPE html>
       var hdrStatus = document.getElementById("hdr-status");
       hdrStatus.textContent = paused ? "PAUSED" : "ACTIVE";
       hdrStatus.className = "badge " + (paused ? "badge-amber" : "badge-green");
+      var hdrRole = document.getElementById("hdr-role");
+      if (hdrRole) {
+        if (st.node_role) {
+          hdrRole.textContent = "Role: " + st.node_role;
+          hdrRole.className = "badge " + (st.node_role === "sentry" ? "badge-amber" : "badge-blue");
+          hdrRole.style.display = "inline-flex";
+        } else {
+          hdrRole.style.display = "none";
+        }
+      }
+      var hdrSigner = document.getElementById("hdr-signer");
+      if (hdrSigner) {
+        if (st.signer_backend) {
+          hdrSigner.textContent = "Signer: " + st.signer_backend;
+          hdrSigner.className = "badge " + (st.signer_backend === "external-unix" ? "badge-green" : "badge-blue");
+          hdrSigner.style.display = "inline-flex";
+        } else {
+          hdrSigner.style.display = "none";
+        }
+      }
 
       document.getElementById("kpi-chain").textContent = st.chain_id || "-";
       document.getElementById("kpi-denom").textContent = "Denom: " + denom;
@@ -884,6 +914,7 @@ const explorerHTML = `<!DOCTYPE html>
 
       renderFeeMarket(results[28], denom);
       renderUpgradePlan(results[29]);
+      renderKeyRotations(results[30]);
 
       var peers = peersResp.peers || [];
       var configuredPeers = peersResp.configured_peers || [];
@@ -1326,6 +1357,26 @@ const explorerHTML = `<!DOCTYPE html>
     state.txType = "";
     refreshAll();
   });
+
+  function renderKeyRotations(resp) {
+    var rotations = (resp && Array.isArray(resp.rotations)) ? resp.rotations : [];
+    var badge = document.getElementById("key-rotations-badge");
+    if (badge) {
+      badge.textContent = "Rotations: " + fmtNum(rotations.length);
+      badge.className = "badge " + (rotations.length > 0 ? "badge-green" : "badge-blue");
+    }
+    var rows = rotations.slice(-25).reverse().map(function(r) {
+      return [
+        fmtNum(r.height),
+        shortHash(r.validator, 18),
+        shortHash(r.old_pub_key, 16),
+        shortHash(r.new_pub_key, 16),
+        shortHash(r.tx_hash, 16),
+        r.reason || "-"
+      ];
+    });
+    renderTable("tbl-key-rotations", ["Height", "Validator", "Old PubKey", "New PubKey", "Tx Hash", "Reason"], rows);
+  }
 
   function renderUpgradePlan(up) {
     var badge = document.getElementById("upgrade-plan-badge");

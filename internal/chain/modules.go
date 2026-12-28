@@ -220,6 +220,32 @@ func CheckInvariants(s *ChainState) InvariantReport {
 			stakingErrs = append(stakingErrs, fmt.Sprintf("unbonding[%d] completion_height %d < creation_height %d", i, u.CompletionHeight, u.CreationHeight))
 		}
 	}
+	seenValPubKeys := make(map[string]string, len(s.Validators))
+	valIDs := make([]string, 0, len(s.Validators))
+	for id := range s.Validators {
+		valIDs = append(valIDs, id)
+	}
+	sort.Strings(valIDs)
+	for _, id := range valIDs {
+		v := s.Validators[id]
+		if v == nil || !v.Active {
+			continue
+		}
+		pk := strings.ToLower(strings.TrimSpace(v.PubKey))
+		if len(pk) != 64 {
+			stakingErrs = append(stakingErrs, fmt.Sprintf("active validator %s has invalid pub_key length %d", id, len(pk)))
+			continue
+		}
+		if _, err := ParsePubKeyHex(pk); err != nil {
+			stakingErrs = append(stakingErrs, fmt.Sprintf("active validator %s has invalid pub_key: %v", id, err))
+			continue
+		}
+		if prevID, dup := seenValPubKeys[pk]; dup {
+			stakingErrs = append(stakingErrs, fmt.Sprintf("active validators %s and %s share duplicate consensus pub_key %s", prevID, id, pk))
+			continue
+		}
+		seenValPubKeys[pk] = id
+	}
 	checks = append(checks, InvariantCheck{
 		Module:  "staking",
 		Name:    "delegation_and_unbonding_integrity",

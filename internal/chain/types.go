@@ -387,14 +387,26 @@ func (b Block) ComputeTxRoot() string {
 
 // Sign sets TxRoot, Proposer, ProposerPubKey, Hash, and Ed25519 Signature on the block.
 func (b *Block) Sign(proposer KeyPair) error {
+	return b.SignWithSigner(proposer.Address, NewLocalSigner(proposer))
+}
+
+// SignWithSigner signs the block using a pluggable ConsensusSigner (local key or external Unix socket daemon).
+// proposerAddr is the validator's permanent on-chain address (which remains stable across consensus key rotations).
+func (b *Block) SignWithSigner(proposerAddr string, signer ConsensusSigner) error {
+	if signer == nil {
+		return errors.New("block signer is required")
+	}
+	if strings.TrimSpace(proposerAddr) == "" {
+		proposerAddr = signer.Address()
+	}
 	b.Header.TxRoot = b.ComputeTxRoot()
-	b.Header.Proposer = proposer.Address
-	b.Header.ProposerPubKey = proposer.PubKeyHex()
+	b.Header.Proposer = proposerAddr
+	b.Header.ProposerPubKey = signer.PubKeyHex()
 	hash, err := b.ComputeHash()
 	if err != nil {
 		return err
 	}
-	sig, err := SignBytes(proposer.PrivateKey, []byte(hash))
+	sig, err := SignHexWithSigner(signer, []byte(hash))
 	if err != nil {
 		return err
 	}
@@ -411,12 +423,8 @@ func (b Block) VerifyIntegrity() error {
 	if err := ValidateAddress(b.Header.Proposer); err != nil {
 		return fmt.Errorf("invalid proposer address: %w", err)
 	}
-	pub, err := ParsePubKeyHex(b.Header.ProposerPubKey)
-	if err != nil {
+	if _, err := ParsePubKeyHex(b.Header.ProposerPubKey); err != nil {
 		return fmt.Errorf("invalid proposer public key: %w", err)
-	}
-	if AddressFromPubKey(pub) != b.Header.Proposer {
-		return errors.New("block proposer address does not match proposer public key")
 	}
 	expectedTxRoot := b.ComputeTxRoot()
 	if b.Header.TxRoot != expectedTxRoot {
@@ -487,6 +495,9 @@ type ChainState struct {
 	// Optional v2.5.0 governance-scheduled upgrade plan and history, committed to the state root only when non-nil/non-empty.
 	ActiveUpgradePlan *UpgradePlan  `json:"active_upgrade_plan,omitempty"`
 	UpgradeHistory    []UpgradePlan `json:"upgrade_history,omitempty"`
+
+	// Optional v2.6.0 validator consensus key rotation audit log, committed to the state root only once non-empty.
+	ValidatorKeyRotations []ValidatorKeyRotationRecord `json:"validator_key_rotations,omitempty"`
 }
 
 // StateRoot computes a deterministic SHA-256 commitment over the entire ChainState
@@ -556,71 +567,73 @@ func (s *ChainState) StateRoot() (string, error) {
 	securityFindings := sortedSecurityFindings(s.SecurityFindings)
 
 	canonical := struct {
-		ChainID            string                 `json:"chain_id"`
-		BaseDenom          string                 `json:"base_denom"`
-		Paused             bool                   `json:"paused"`
-		ProposalBond       uint64                 `json:"proposal_bond"`
-		MinSelfBond        uint64                 `json:"min_self_bond"`
-		MinAuditorBond     uint64                 `json:"min_auditor_bond"`
-		AppealWindowBlocks uint64                 `json:"appeal_window_blocks"`
-		FeeSplitBps        map[string]uint64      `json:"fee_split_bps"`
-		NextProposalID     uint64                 `json:"next_proposal_id"`
-		SignerEpoch        uint64                 `json:"signer_epoch"`
-		ActiveSigners      []string               `json:"active_signers"`
-		SignerPolicyDigest string                 `json:"signer_policy_digest,omitempty"`
-		SignerRotations    []SignerRotationRecord `json:"signer_rotations"`
-		TreasurySpends     []TreasurySpendRecord  `json:"treasury_spends"`
-		Accounts           []Account              `json:"accounts"`
-		Validators         []Validator            `json:"validators"`
-		Proposals          []Proposal             `json:"proposals"`
-		Attestations       []Attestation          `json:"attestations"`
-		Services           []ServiceRecord        `json:"services"`
-		Releases           []ReleaseRecord        `json:"releases"`
-		SecurityScopes     []SecurityScope        `json:"security_scopes,omitempty"`
-		SecurityFindings   []SecurityFinding      `json:"security_findings,omitempty"`
-		SlashingEvidence   []EquivocationEvidence `json:"slashing_evidence,omitempty"`
-		MultisigAccounts   []MultisigAccount      `json:"multisig_accounts,omitempty"`
-		MultisigProposals  []MultisigProposal     `json:"multisig_proposals,omitempty"`
-		Delegations        []Delegation           `json:"delegations,omitempty"`
-		UnbondingEntries   []UnbondingEntry       `json:"unbonding_entries,omitempty"`
-		StakingRewards     []StakingReward        `json:"staking_rewards,omitempty"`
-		Policies           []AssurancePolicy      `json:"policies,omitempty"`
-		BurnedFees         uint64                 `json:"burned_fees,omitempty"`
-		ActiveUpgradePlan  *UpgradePlan           `json:"active_upgrade_plan,omitempty"`
-		UpgradeHistory     []UpgradePlan          `json:"upgrade_history,omitempty"`
+		ChainID               string                       `json:"chain_id"`
+		BaseDenom             string                       `json:"base_denom"`
+		Paused                bool                         `json:"paused"`
+		ProposalBond          uint64                       `json:"proposal_bond"`
+		MinSelfBond           uint64                       `json:"min_self_bond"`
+		MinAuditorBond        uint64                       `json:"min_auditor_bond"`
+		AppealWindowBlocks    uint64                       `json:"appeal_window_blocks"`
+		FeeSplitBps           map[string]uint64            `json:"fee_split_bps"`
+		NextProposalID        uint64                       `json:"next_proposal_id"`
+		SignerEpoch           uint64                       `json:"signer_epoch"`
+		ActiveSigners         []string                     `json:"active_signers"`
+		SignerPolicyDigest    string                       `json:"signer_policy_digest,omitempty"`
+		SignerRotations       []SignerRotationRecord       `json:"signer_rotations"`
+		TreasurySpends        []TreasurySpendRecord        `json:"treasury_spends"`
+		Accounts              []Account                    `json:"accounts"`
+		Validators            []Validator                  `json:"validators"`
+		Proposals             []Proposal                   `json:"proposals"`
+		Attestations          []Attestation                `json:"attestations"`
+		Services              []ServiceRecord              `json:"services"`
+		Releases              []ReleaseRecord              `json:"releases"`
+		SecurityScopes        []SecurityScope              `json:"security_scopes,omitempty"`
+		SecurityFindings      []SecurityFinding            `json:"security_findings,omitempty"`
+		SlashingEvidence      []EquivocationEvidence       `json:"slashing_evidence,omitempty"`
+		MultisigAccounts      []MultisigAccount            `json:"multisig_accounts,omitempty"`
+		MultisigProposals     []MultisigProposal           `json:"multisig_proposals,omitempty"`
+		Delegations           []Delegation                 `json:"delegations,omitempty"`
+		UnbondingEntries      []UnbondingEntry             `json:"unbonding_entries,omitempty"`
+		StakingRewards        []StakingReward              `json:"staking_rewards,omitempty"`
+		Policies              []AssurancePolicy            `json:"policies,omitempty"`
+		BurnedFees            uint64                       `json:"burned_fees,omitempty"`
+		ActiveUpgradePlan     *UpgradePlan                 `json:"active_upgrade_plan,omitempty"`
+		UpgradeHistory        []UpgradePlan                `json:"upgrade_history,omitempty"`
+		ValidatorKeyRotations []ValidatorKeyRotationRecord `json:"validator_key_rotations,omitempty"`
 	}{
-		ChainID:            s.ChainID,
-		BaseDenom:          s.BaseDenom,
-		Paused:             s.Paused,
-		ProposalBond:       s.ProposalBond,
-		MinSelfBond:        s.MinSelfBond,
-		MinAuditorBond:     s.MinAuditorBond,
-		AppealWindowBlocks: s.AppealWindowBlocks,
-		FeeSplitBps:        s.FeeSplitBps,
-		NextProposalID:     s.NextProposalID,
-		SignerEpoch:        s.SignerEpoch,
-		ActiveSigners:      s.ActiveSigners,
-		SignerPolicyDigest: s.SignerPolicyDigest,
-		SignerRotations:    s.SignerRotations,
-		TreasurySpends:     s.TreasurySpends,
-		Accounts:           accounts,
-		Validators:         validators,
-		Proposals:          proposals,
-		Attestations:       attestations,
-		Services:           services,
-		Releases:           releases,
-		SecurityScopes:     securityScopes,
-		SecurityFindings:   securityFindings,
-		SlashingEvidence:   sortedSlashingEvidence(s.SlashingEvidence),
-		MultisigAccounts:   sortedMultisigAccounts(s.MultisigAccounts),
-		MultisigProposals:  sortedMultisigProposals(s.MultisigProposals),
-		Delegations:        sortedDelegations(s.Delegations),
-		UnbondingEntries:   sortedUnbondingEntries(s.UnbondingEntries),
-		StakingRewards:     sortedStakingRewards(s.StakingRewards),
-		Policies:           sortedPolicies(s.Policies),
-		BurnedFees:         s.BurnedFees,
-		ActiveUpgradePlan:  s.ActiveUpgradePlan,
-		UpgradeHistory:     s.UpgradeHistory,
+		ChainID:               s.ChainID,
+		BaseDenom:             s.BaseDenom,
+		Paused:                s.Paused,
+		ProposalBond:          s.ProposalBond,
+		MinSelfBond:           s.MinSelfBond,
+		MinAuditorBond:        s.MinAuditorBond,
+		AppealWindowBlocks:    s.AppealWindowBlocks,
+		FeeSplitBps:           s.FeeSplitBps,
+		NextProposalID:        s.NextProposalID,
+		SignerEpoch:           s.SignerEpoch,
+		ActiveSigners:         s.ActiveSigners,
+		SignerPolicyDigest:    s.SignerPolicyDigest,
+		SignerRotations:       s.SignerRotations,
+		TreasurySpends:        s.TreasurySpends,
+		Accounts:              accounts,
+		Validators:            validators,
+		Proposals:             proposals,
+		Attestations:          attestations,
+		Services:              services,
+		Releases:              releases,
+		SecurityScopes:        securityScopes,
+		SecurityFindings:      securityFindings,
+		SlashingEvidence:      sortedSlashingEvidence(s.SlashingEvidence),
+		MultisigAccounts:      sortedMultisigAccounts(s.MultisigAccounts),
+		MultisigProposals:     sortedMultisigProposals(s.MultisigProposals),
+		Delegations:           sortedDelegations(s.Delegations),
+		UnbondingEntries:      sortedUnbondingEntries(s.UnbondingEntries),
+		StakingRewards:        sortedStakingRewards(s.StakingRewards),
+		Policies:              sortedPolicies(s.Policies),
+		BurnedFees:            s.BurnedFees,
+		ActiveUpgradePlan:     s.ActiveUpgradePlan,
+		UpgradeHistory:        s.UpgradeHistory,
+		ValidatorKeyRotations: s.ValidatorKeyRotations,
 	}
 	raw, err := CanonicalJSON(canonical)
 	if err != nil {

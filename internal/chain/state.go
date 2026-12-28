@@ -183,40 +183,41 @@ func NewStateFromGenesis(g GenesisConfig) (*ChainState, error) {
 // Clone returns a deep copy of ChainState for atomic block/tx simulation.
 func (s *ChainState) Clone() *ChainState {
 	cp := &ChainState{
-		ChainID:            s.ChainID,
-		BaseDenom:          s.BaseDenom,
-		Height:             s.Height,
-		LastBlockHash:      s.LastBlockHash,
-		Paused:             s.Paused,
-		ProposalBond:       s.ProposalBond,
-		MinSelfBond:        s.MinSelfBond,
-		MinAuditorBond:     s.MinAuditorBond,
-		AppealWindowBlocks: s.AppealWindowBlocks,
-		FeeSplitBps:        make(map[string]uint64, len(s.FeeSplitBps)),
-		NextProposalID:     s.NextProposalID,
-		SignerEpoch:        s.SignerEpoch,
-		ActiveSigners:      append([]string{}, s.ActiveSigners...),
-		SignerPolicyDigest: s.SignerPolicyDigest,
-		SignerRotations:    make([]SignerRotationRecord, len(s.SignerRotations)),
-		TreasurySpends:     append([]TreasurySpendRecord{}, s.TreasurySpends...),
-		Accounts:           make(map[string]*Account, len(s.Accounts)),
-		Validators:         make(map[string]*Validator, len(s.Validators)),
-		Proposals:          make(map[uint64]*Proposal, len(s.Proposals)),
-		Attestations:       make(map[string]*Attestation, len(s.Attestations)),
-		Services:           make(map[string]*ServiceRecord, len(s.Services)),
-		Releases:           make(map[string]*ReleaseRecord, len(s.Releases)),
-		SecurityScopes:     make(map[string]SecurityScope, len(s.SecurityScopes)),
-		SecurityFindings:   make(map[string]SecurityFinding, len(s.SecurityFindings)),
-		SlashingEvidence:   make(map[string]EquivocationEvidence, len(s.SlashingEvidence)),
-		MultisigAccounts:   make(map[string]MultisigAccount, len(s.MultisigAccounts)),
-		MultisigProposals:  make(map[string]MultisigProposal, len(s.MultisigProposals)),
-		Delegations:        make(map[string]Delegation, len(s.Delegations)),
-		UnbondingEntries:   append([]UnbondingEntry(nil), s.UnbondingEntries...),
-		StakingRewards:     make(map[string]uint64, len(s.StakingRewards)),
-		Policies:           make(map[string]AssurancePolicy, len(s.Policies)),
-		BurnedFees:         s.BurnedFees,
-		ActiveUpgradePlan:  cloneUpgradePlan(s.ActiveUpgradePlan),
-		UpgradeHistory:     append([]UpgradePlan(nil), s.UpgradeHistory...),
+		ChainID:               s.ChainID,
+		BaseDenom:             s.BaseDenom,
+		Height:                s.Height,
+		LastBlockHash:         s.LastBlockHash,
+		Paused:                s.Paused,
+		ProposalBond:          s.ProposalBond,
+		MinSelfBond:           s.MinSelfBond,
+		MinAuditorBond:        s.MinAuditorBond,
+		AppealWindowBlocks:    s.AppealWindowBlocks,
+		FeeSplitBps:           make(map[string]uint64, len(s.FeeSplitBps)),
+		NextProposalID:        s.NextProposalID,
+		SignerEpoch:           s.SignerEpoch,
+		ActiveSigners:         append([]string{}, s.ActiveSigners...),
+		SignerPolicyDigest:    s.SignerPolicyDigest,
+		SignerRotations:       make([]SignerRotationRecord, len(s.SignerRotations)),
+		TreasurySpends:        append([]TreasurySpendRecord{}, s.TreasurySpends...),
+		Accounts:              make(map[string]*Account, len(s.Accounts)),
+		Validators:            make(map[string]*Validator, len(s.Validators)),
+		Proposals:             make(map[uint64]*Proposal, len(s.Proposals)),
+		Attestations:          make(map[string]*Attestation, len(s.Attestations)),
+		Services:              make(map[string]*ServiceRecord, len(s.Services)),
+		Releases:              make(map[string]*ReleaseRecord, len(s.Releases)),
+		SecurityScopes:        make(map[string]SecurityScope, len(s.SecurityScopes)),
+		SecurityFindings:      make(map[string]SecurityFinding, len(s.SecurityFindings)),
+		SlashingEvidence:      make(map[string]EquivocationEvidence, len(s.SlashingEvidence)),
+		MultisigAccounts:      make(map[string]MultisigAccount, len(s.MultisigAccounts)),
+		MultisigProposals:     make(map[string]MultisigProposal, len(s.MultisigProposals)),
+		Delegations:           make(map[string]Delegation, len(s.Delegations)),
+		UnbondingEntries:      append([]UnbondingEntry(nil), s.UnbondingEntries...),
+		StakingRewards:        make(map[string]uint64, len(s.StakingRewards)),
+		Policies:              make(map[string]AssurancePolicy, len(s.Policies)),
+		BurnedFees:            s.BurnedFees,
+		ActiveUpgradePlan:     cloneUpgradePlan(s.ActiveUpgradePlan),
+		UpgradeHistory:        append([]UpgradePlan(nil), s.UpgradeHistory...),
+		ValidatorKeyRotations: append([]ValidatorKeyRotationRecord(nil), s.ValidatorKeyRotations...),
 	}
 	for k, v := range s.FeeSplitBps {
 		cp.FeeSplitBps[k] = v
@@ -715,6 +716,10 @@ func (s *ChainState) ApplyTransaction(tx Transaction, blockHeight uint64, blockT
 		}
 	case TxTypePolicySet:
 		if err := s.applyPolicySet(tx, sender, blockHeight); err != nil {
+			return err
+		}
+	case TxRotateValidatorKey:
+		if err := s.applyRotateValidatorKey(tx, sender, blockHeight); err != nil {
 			return err
 		}
 	default:

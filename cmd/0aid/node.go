@@ -266,11 +266,14 @@ func runNode(args []string) error {
 
 func runTx(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: 0aid tx <receipt|transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|upgrade-propose|upgrade-cancel|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service|multisig-create|multisig-propose|multisig-approve|delegate|undelegate|claim-rewards|policy-set> [flags]")
+		return errors.New("usage: 0aid tx <receipt|rotate-validator-key|transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|upgrade-propose|upgrade-cancel|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service|multisig-create|multisig-propose|multisig-approve|delegate|undelegate|claim-rewards|policy-set> [flags]")
 	}
 	sub := args[0]
 	if sub == "receipt" {
 		return runTxReceipt(args[1:])
+	}
+	if sub == "rotate-validator-key" {
+		return runTxRotateValidatorKey(args[1:])
 	}
 	fs := flag.NewFlagSet("tx "+sub, flag.ContinueOnError)
 	keyPath := fs.String("key", "", "sender Ed25519 key file path")
@@ -973,6 +976,7 @@ type resolvedNodeStart struct {
 	SealedKeyPath  string
 	PassphraseEnv  string
 	PassphraseFile string
+	SignerSocket   string
 	WebhooksConfig string
 	WebhookURL     string
 	WebhookSecret  string
@@ -990,8 +994,12 @@ func resolveNodeStartOptions(args []string) (resolvedNodeStart, error) {
 	p2pURL := fs.String("p2p-url", "", "advertised P2P URL (defaults to http://<p2p-listen> or http://<rpc-addr>)")
 	peersCSV := fs.String("peers", "", "comma-separated persistent peer P2P URLs")
 	seedsCSV := fs.String("seeds", "", "comma-separated seed node P2P URLs")
+	privatePeersCSV := fs.String("private-peers", "", "comma-separated private peer P2P URLs (hidden from public /p2p/peers and PEX)")
+	role := fs.String("role", chain.NodeRoleValidator, "node operational role: validator, sentry, or full")
+	disablePEX := fs.Bool("disable-pex", false, "disable periodic peer exchange (PEX) discovery")
 	blockTime := fs.Duration("block-time", 2*time.Second, "block production interval (0 for on-demand only)")
 	sealedKey := fs.String("sealed-key", "", "optional AES-256-GCM sealed validator key JSON file (unsealed in memory only)")
+	signerSocket := fs.String("signer-socket", "", "optional Unix domain socket path for external HSM/KMS signer daemon")
 	passEnv := fs.String("passphrase-env", "", "environment variable holding sealed key decryption passphrase")
 	passFile := fs.String("passphrase-file", "", "file path holding sealed key decryption passphrase")
 	webhookURL := fs.String("webhook-url", "", "optional webhook alert receiver URL (http:// or https://)")
@@ -1013,18 +1021,22 @@ func resolveNodeStartOptions(args []string) (resolvedNodeStart, error) {
 		SealedKeyPath:  strings.TrimSpace(*sealedKey),
 		PassphraseEnv:  strings.TrimSpace(*passEnv),
 		PassphraseFile: strings.TrimSpace(*passFile),
+		SignerSocket:   strings.TrimSpace(*signerSocket),
 		WebhooksConfig: strings.TrimSpace(*webhooksConfig),
 		WebhookURL:     strings.TrimSpace(*webhookURL),
 		WebhookSecret:  strings.TrimSpace(*webhookSecret),
 		WebhookEvents:  strings.TrimSpace(*webhookEvents),
 		Serve: chain.ServeOptions{
-			RPCAddr:     strings.TrimSpace(*rpcAddr),
-			P2PAddr:     strings.TrimSpace(*p2pListen),
-			MetricsAddr: strings.TrimSpace(*metricsListen),
-			P2PURL:      strings.TrimSpace(*p2pURL),
-			Peers:       splitCSV(*peersCSV),
-			Seeds:       splitCSV(*seedsCSV),
-			BlockTime:   *blockTime,
+			RPCAddr:      strings.TrimSpace(*rpcAddr),
+			P2PAddr:      strings.TrimSpace(*p2pListen),
+			MetricsAddr:  strings.TrimSpace(*metricsListen),
+			P2PURL:       strings.TrimSpace(*p2pURL),
+			Peers:        splitCSV(*peersCSV),
+			Seeds:        splitCSV(*seedsCSV),
+			PrivatePeers: splitCSV(*privatePeersCSV),
+			Role:         strings.TrimSpace(*role),
+			DisablePEX:   *disablePEX,
+			BlockTime:    *blockTime,
 		},
 	}
 
@@ -1059,6 +1071,18 @@ func resolveNodeStartOptions(args []string) (resolvedNodeStart, error) {
 			}
 			out.Serve.BlockTime = dur
 		}
+		if !explicit["private-peers"] && len(cfg.PrivatePeers) > 0 {
+			out.Serve.PrivatePeers = append([]string(nil), cfg.PrivatePeers...)
+		}
+		if !explicit["role"] && strings.TrimSpace(cfg.Role) != "" {
+			out.Serve.Role = strings.TrimSpace(cfg.Role)
+		}
+		if !explicit["disable-pex"] && cfg.DisablePEX {
+			out.Serve.DisablePEX = true
+		}
+		if !explicit["signer-socket"] && strings.TrimSpace(cfg.SignerSocket) != "" {
+			out.SignerSocket = strings.TrimSpace(cfg.SignerSocket)
+		}
 		if !explicit["webhooks-config"] && strings.TrimSpace(cfg.WebhooksConfig) != "" {
 			out.WebhooksConfig = strings.TrimSpace(cfg.WebhooksConfig)
 		}
@@ -1068,8 +1092,13 @@ func resolveNodeStartOptions(args []string) (resolvedNodeStart, error) {
 	if out.Home == "" {
 		return resolvedNodeStart{}, errors.New("node start requires --home (or home in --config)")
 	}
+	normRole, err := chain.NormalizeNodeRole(out.Serve.Role)
+	if err != nil {
+		return resolvedNodeStart{}, err
+	}
+	out.Serve.Role = normRole
 
-	if !explicit["sealed-key"] && cfgSealedPath != "" {
+	if out.SignerSocket == "" && !explicit["sealed-key"] && cfgSealedPath != "" {
 		resolvedPath := resolveRelativeKeyPath(cfgSealedPath, out.ConfigPath, out.Home)
 		hasPassphrase := out.PassphraseEnv != "" || out.PassphraseFile != ""
 		_, plainErr := os.Stat(chain.NewStore(out.Home).NodeKeyPath())
@@ -1109,22 +1138,40 @@ func resolveRelativeKeyPath(candidate, configPath, home string) string {
 }
 
 func openNodeForStart(resolved resolvedNodeStart) (*chain.Node, error) {
-	if strings.TrimSpace(resolved.SealedKeyPath) != "" {
-		passphrase, err := chain.ReadSecretFromEnvOrFile(resolved.PassphraseEnv, resolved.PassphraseFile, "node start sealed key passphrase")
-		if err != nil {
-			return nil, err
+	var node *chain.Node
+	var err error
+	if strings.TrimSpace(resolved.SignerSocket) != "" {
+		signer, serr := chain.NewSocketSigner(resolved.SignerSocket)
+		if serr != nil {
+			return nil, serr
 		}
-		sf, err := chain.LoadSealedKeyFile(resolved.SealedKeyPath)
-		if err != nil {
-			return nil, err
+		node, err = chain.OpenNodeWithSigner(resolved.Home, signer)
+	} else if strings.TrimSpace(resolved.SealedKeyPath) != "" {
+		passphrase, perr := chain.ReadSecretFromEnvOrFile(resolved.PassphraseEnv, resolved.PassphraseFile, "node start sealed key passphrase")
+		if perr != nil {
+			return nil, perr
 		}
-		kp, err := chain.UnsealKeyPair(sf, passphrase)
-		if err != nil {
-			return nil, err
+		sf, lerr := chain.LoadSealedKeyFile(resolved.SealedKeyPath)
+		if lerr != nil {
+			return nil, lerr
 		}
-		return chain.OpenNodeWithKey(resolved.Home, &kp)
+		kp, uerr := chain.UnsealKeyPair(sf, passphrase)
+		if uerr != nil {
+			return nil, uerr
+		}
+		node, err = chain.OpenNodeWithKey(resolved.Home, &kp)
+	} else {
+		node, err = chain.OpenNode(resolved.Home)
 	}
-	return chain.OpenNode(resolved.Home)
+	if err != nil {
+		return nil, err
+	}
+	if err := node.SetRole(resolved.Serve.Role); err != nil {
+		return nil, err
+	}
+	node.SetPrivatePeers(resolved.Serve.PrivatePeers)
+	node.SetDisablePEX(resolved.Serve.DisablePEX)
+	return node, nil
 }
 
 // loadSigningKeyPair loads an Ed25519 signing key from either a plaintext --key file

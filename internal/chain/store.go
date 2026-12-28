@@ -197,6 +197,17 @@ func OpenStoreWithKey(home string, key *KeyPair) (*Store, *ChainState, []Block, 
 	return st, state, blocks, kp, nil
 }
 
+// OpenStoreWithoutKey opens and verifies an initialized chain store without loading any local private key file.
+// Used when the node signs via an external Unix-socket signer daemon or runs as a non-signing sentry/full node.
+func OpenStoreWithoutKey(home string) (*Store, *ChainState, []Block, error) {
+	st := NewStore(home)
+	state, blocks, _, err := ReplayAndVerify(st.Home)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return st, state, blocks, nil
+}
+
 // LoadGenesis reads genesis.json from the store.
 func (st *Store) LoadGenesis() (GenesisConfig, error) {
 	raw, err := os.ReadFile(st.GenesisPath())
@@ -358,6 +369,10 @@ func ReplayAndVerify(home string) (*ChainState, []Block, *VerifyReport, error) {
 				if b.Header.Proposer != expectedProposer.Address {
 					return nil, nil, nil, fmt.Errorf("block %d proposer %s does not match expected weighted round-robin proposer %s (round %d)",
 						b.Header.Height, b.Header.Proposer, expectedProposer.Address, b.Commit.Round)
+				}
+				if !strings.EqualFold(b.Header.ProposerPubKey, expectedProposer.PubKey) {
+					return nil, nil, nil, fmt.Errorf("block %d proposer_pub_key does not match active validator %s consensus key",
+						b.Header.Height, expectedProposer.Address)
 				}
 			} else if activeCount > 1 {
 				return nil, nil, nil, fmt.Errorf("block %d missing BFT commit certificate for multi-validator set (%d active validators)",

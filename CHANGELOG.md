@@ -2,6 +2,28 @@
 
 All notable changes to the **0AI Assurance Chain** (`0aid`) are documented in this file.
 
+## `v2.6.0` (2026-12-27)
+
+### Added
+- **Dual-Signed Live Validator Consensus Key Rotation (`internal/chain/key_rotation.go`, `types.go`, `state.go`, `modules.go`, `consensus.go`):**
+  - Added transaction type `rotate_validator_key` (`RotateValidatorKeyPayload`) requiring dual Ed25519 proof of possession of both the outgoing active consensus key (transaction signature) and the incoming consensus key (`new_key_proof` over domain-separated `ValidatorKeyRotationProofMessage`).
+  - Added optional `ValidatorKeyRotations` (`omitempty`) on `ChainState` and `StateRoot()` so existing `v2.2.0`–`v2.5.0` chains preserve 100% identical state roots, plus `staking` module invariant enforcement guaranteeing all active validators hold unique, valid 64-hex Ed25519 consensus keys.
+  - Enabled seamless post-rotation block proposal, BFT precommit voting, and `VerifyChain` replay under rotated consensus keys while preserving permanent validator identity (`val.Address`).
+  - Added `GET /validators/key-rotations`, sealed-key-compatible `0aid tx rotate-validator-key` (`--sealed-key`/`--key-file` + `--new-sealed-key`/`--new-key-file`), and Python SDK `ChainRPCClient.validator_key_rotations()` / `validator-key-rotations` CLI subcommand.
+- **Pluggable External Signer Protocol (`internal/chain/signer.go`, `cmd/0aid/signer.go`):**
+  - Added the `ConsensusSigner` interface (`LocalSigner` default + `SocketSigner` over newline-delimited JSON RPC on Unix domain sockets with 5s read/write deadlines and local Ed25519 verification).
+  - Added `SignerServer` and CLI `0aid signer serve --socket <path> --sealed-key <path> --passphrase-env <VAR>` binding a `0600` Unix domain socket with stale-socket cleanup and graceful removal on shutdown.
+  - Wired `ConsensusSigner` across block signing, BFT precommit voting, snapshot signing, and checkpoint signing, added `--signer-socket` to `0aid node start` and `signer_socket` to `ValidatorNodeConfig` (satisfying mainnet key guardrails with zero key material on the node process), and exposed `signer_backend` on `GET /status`.
+- **Sentry Node Architecture (`internal/chain/p2p.go`, `node.go`, `config.go`):**
+  - Added `NodeRole` (`validator`, `sentry`, `full`) plus `--role`, `--private-peers`, and `--disable-pex` on `0aid node start`, `0aid config init`, `ServeOptions`, and `ValidatorNodeConfig`.
+  - Enforced that `sentry` and `full` nodes never propose blocks or cast BFT precommit votes while continuing to sync blocks, serve RPC/Explorer, and relay transactions.
+  - Filtered all `private_peers` out of public `GET /p2p/peers`, `/p2p/handshake`, and `ExchangePeers()` PEX gossip, and exposed `node_role` and `pex_enabled` on `GET /status` and `GET /p2p/peers`.
+- **Explorer Upgrades (`/explorer`):**
+  - Added live `Role` and `Signer` header badges and a **Validator Key Rotations (`/validators/key-rotations`)** table on the Validators tab (zero `innerHTML`, passes `node --check`).
+
+### Verification
+- **282** Go `-race` tests pass and **236** Python tests pass; `GOOS=windows GOARCH=amd64 go build ./cmd/0aid` compiles cleanly; `go.mod` remains pure Go standard library; offline `0ai-mainnet-1` genesis audit bundle verification passes with 100% state-root backward compatibility.
+
 ## `v2.5.0` (2026-12-27)
 
 ### Added

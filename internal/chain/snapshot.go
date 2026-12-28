@@ -102,8 +102,16 @@ func CreateSnapshot(state *ChainState, latestBlock Block, genesisHash string, si
 
 // CreateSnapshotAt constructs and Ed25519-signs a deterministic StateSnapshot using the provided RFC3339 timestamp.
 func CreateSnapshotAt(state *ChainState, latestBlock Block, genesisHash string, signer KeyPair, timestamp string) (StateSnapshot, error) {
+	return CreateSnapshotAtWithSigner(state, latestBlock, genesisHash, NewLocalSigner(signer), timestamp)
+}
+
+// CreateSnapshotAtWithSigner constructs and signs a deterministic StateSnapshot using any ConsensusSigner.
+func CreateSnapshotAtWithSigner(state *ChainState, latestBlock Block, genesisHash string, signer ConsensusSigner, timestamp string) (StateSnapshot, error) {
 	if state == nil {
 		return StateSnapshot{}, errors.New("state is required to create snapshot")
+	}
+	if signer == nil {
+		return StateSnapshot{}, errors.New("snapshot signer is required")
 	}
 	if strings.TrimSpace(timestamp) == "" {
 		timestamp = time.Now().UTC().Format(time.RFC3339Nano)
@@ -125,7 +133,7 @@ func CreateSnapshotAt(state *ChainState, latestBlock Block, genesisHash string, 
 		Timestamp:     timestamp,
 		State:         cloned,
 		LatestBlock:   latestBlock,
-		SignerAddress: signer.Address,
+		SignerAddress: signer.Address(),
 		SignerPubKey:  signer.PubKeyHex(),
 	}
 	hash, err := snap.ComputeSnapshotHash()
@@ -133,7 +141,7 @@ func CreateSnapshotAt(state *ChainState, latestBlock Block, genesisHash string, 
 		return StateSnapshot{}, err
 	}
 	snap.SnapshotHash = hash
-	sig, err := SignBytes(signer.PrivateKey, SnapshotSignBytes(snap.ChainID, snap.Height, snap.BlockHash, snap.StateRoot, snap.SnapshotHash))
+	sig, err := SignHexWithSigner(signer, SnapshotSignBytes(snap.ChainID, snap.Height, snap.BlockHash, snap.StateRoot, snap.SnapshotHash))
 	if err != nil {
 		return StateSnapshot{}, err
 	}
@@ -331,11 +339,11 @@ func (n *Node) CreateAndSaveSnapshot() (StateSnapshot, string, error) {
 	stateCopy := n.state.Clone()
 	latestBlock := n.blocks[len(n.blocks)-1]
 	genHash := n.genesisHash
-	signer := n.proposer
+	signer := n.signerLocked()
 	store := n.store
 	n.mu.RUnlock()
 
-	snap, err := CreateSnapshot(stateCopy, latestBlock, genHash, signer)
+	snap, err := CreateSnapshotAtWithSigner(stateCopy, latestBlock, genHash, signer, time.Now().UTC().Format(time.RFC3339Nano))
 	if err != nil {
 		return StateSnapshot{}, "", err
 	}
@@ -429,14 +437,14 @@ func (n *Node) LatestSnapshotBundle() (LatestSnapshotBundle, error) {
 	stateCopy := n.state.Clone()
 	latestBlock := n.blocks[len(n.blocks)-1]
 	genHash := n.genesisHash
-	signer := n.proposer
+	signer := n.signerLocked()
 	n.mu.RUnlock()
 
 	ts := strings.TrimSpace(latestBlock.Header.Timestamp)
 	if ts == "" {
 		ts = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	snap, err := CreateSnapshotAt(stateCopy, latestBlock, genHash, signer, ts)
+	snap, err := CreateSnapshotAtWithSigner(stateCopy, latestBlock, genHash, signer, ts)
 	if err != nil {
 		return LatestSnapshotBundle{}, err
 	}

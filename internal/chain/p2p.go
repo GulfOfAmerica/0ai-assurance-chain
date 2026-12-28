@@ -40,6 +40,8 @@ type PeerInfo struct {
 // PeerBookSnapshot is returned by GET /p2p/peers and summarizes static vs dynamically discovered peers.
 type PeerBookSnapshot struct {
 	Self            string     `json:"self"`
+	NodeRole        string     `json:"node_role,omitempty"`
+	PEXEnabled      bool       `json:"pex_enabled"`
 	ConnectedCount  int        `json:"connected_count"`
 	ConfiguredPeers []string   `json:"configured_peers"`
 	DiscoveredPeers []string   `json:"discovered_peers"`
@@ -88,9 +90,10 @@ func (n *Node) SetP2PURL(rawURL string) {
 func (n *Node) LocalPeerInfo() PeerInfo {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
+	addr := n.localValidatorAddressLocked()
 	return PeerInfo{
-		NodeID:      n.proposer.Address,
-		Address:     n.proposer.Address,
+		NodeID:      addr,
+		Address:     addr,
 		P2PURL:      n.p2pURL,
 		ChainID:     n.state.ChainID,
 		GenesisHash: n.genesisHash,
@@ -148,7 +151,28 @@ func (n *Node) Peers() []PeerInfo {
 	return out
 }
 
-// PeerBook returns a full structured snapshot of this node's peer book for GET /p2p/peers and PEX.
+// PublicPeers returns a sorted snapshot of known peers excluding any private peers.
+func (n *Node) PublicPeers() []PeerInfo {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	out := make([]PeerInfo, 0, len(n.peers))
+	for u, p := range n.peers {
+		if _, isPriv := n.privatePeers[u]; isPriv {
+			continue
+		}
+		if _, isCfg := n.configuredPeers[u]; isCfg {
+			p.Source = PeerSourceConfigured
+		} else if p.Source == "" {
+			p.Source = PeerSourceDiscovered
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].P2PURL < out[j].P2PURL })
+	return out
+}
+
+// PeerBook returns a full structured snapshot of this node's public peer book for GET /p2p/peers and PEX.
+// Any peer URL registered in private_peers is stripped so private validator endpoints remain hidden behind sentries.
 func (n *Node) PeerBook() PeerBookSnapshot {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
@@ -156,6 +180,9 @@ func (n *Node) PeerBook() PeerBookSnapshot {
 	configured := make([]string, 0, len(n.configuredPeers))
 	for u := range n.configuredPeers {
 		if u == "" || u == n.p2pURL {
+			continue
+		}
+		if _, isPriv := n.privatePeers[u]; isPriv {
 			continue
 		}
 		configuredSet[u] = struct{}{}
@@ -168,6 +195,9 @@ func (n *Node) PeerBook() PeerBookSnapshot {
 	connectedCount := 0
 	for u, p := range n.peers {
 		if u == "" || u == n.p2pURL {
+			continue
+		}
+		if _, isPriv := n.privatePeers[u]; isPriv {
 			continue
 		}
 		if _, isCfg := configuredSet[u]; isCfg {
@@ -186,6 +216,8 @@ func (n *Node) PeerBook() PeerBookSnapshot {
 
 	return PeerBookSnapshot{
 		Self:            n.p2pURL,
+		NodeRole:        n.roleLocked(),
+		PEXEnabled:      !n.disablePEX,
 		ConnectedCount:  connectedCount,
 		ConfiguredPeers: configured,
 		DiscoveredPeers: discovered,
@@ -273,6 +305,12 @@ func (n *Node) ConnectPeer(peerURL string) error {
 // it queries GET /p2p/peers from each known peer, discovers new peer addresses (deduplicated,
 // never including self, capped at MaxDiscoveredPeers), and connects to them automatically.
 func (n *Node) ExchangePeers() int {
+	n.mu.RLock()
+	if n.disablePEX {
+		n.mu.RUnlock()
+		return 0
+	}
+	n.mu.RUnlock()
 	local := n.LocalPeerInfo()
 
 	n.mu.RLock()
@@ -400,6 +438,9 @@ func (n *Node) EvaluateProposal(req ProposeRequest) (PrecommitVote, error) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 
+	if n.roleLocked() != NodeRoleValidator {
+		return PrecommitVote{}, fmt.Errorf("node role %q does not participate in BFT voting", n.roleLocked())
+	}
 	if halt, plan := n.upgradeHaltRequiredLocked(); halt {
 		return PrecommitVote{}, &UpgradeHaltError{Plan: *plan, CurrentHeight: n.state.Height, CurrentVersion: n.softwareVersionLocked()}
 	}
@@ -426,11 +467,16 @@ func (n *Node) EvaluateProposal(req ProposeRequest) (PrecommitVote, error) {
 		return PrecommitVote{}, fmt.Errorf("proposal proposer %s does not match expected %s for (height=%d, round=%d)",
 			b.Header.Proposer, expectedProposer.Address, b.Header.Height, req.Round)
 	}
+	if !strings.EqualFold(b.Header.ProposerPubKey, expectedProposer.PubKey) {
+		return PrecommitVote{}, fmt.Errorf("proposal proposer_pub_key does not match active validator %s consensus key", expectedProposer.Address)
+	}
 
 	// Ensure this node is an active validator before signing a precommit.
+	localValAddr := n.localValidatorAddressLocked()
+	signer := n.signerLocked()
 	isActiveVal := false
 	for _, v := range ActiveValidators(n.state.Validators) {
-		if v.Address == n.proposer.Address {
+		if v.Address == localValAddr && strings.EqualFold(v.PubKey, signer.PubKeyHex()) {
 			isActiveVal = true
 			break
 		}
@@ -458,7 +504,7 @@ func (n *Node) EvaluateProposal(req ProposeRequest) (PrecommitVote, error) {
 		return PrecommitVote{}, fmt.Errorf("proposal state_root mismatch: got %s, expected %s", b.Header.StateRoot, computedRoot)
 	}
 
-	return SignPrecommit(n.state.ChainID, b.Header.Height, req.Round, b.Hash, n.proposer)
+	return SignPrecommitWithSigner(n.state.ChainID, b.Header.Height, req.Round, b.Hash, localValAddr, signer)
 }
 
 // ApplyCommittedBlock verifies a finalized block (including its BFT CommitCertificate and state transition)
@@ -495,6 +541,10 @@ func (n *Node) ApplyCommittedBlock(block Block) error {
 		if block.Header.Proposer != expectedProposer.Address {
 			return fmt.Errorf("block %d proposer %s does not match expected %s (round %d)",
 				block.Header.Height, block.Header.Proposer, expectedProposer.Address, block.Commit.Round)
+		}
+		if !strings.EqualFold(block.Header.ProposerPubKey, expectedProposer.PubKey) {
+			return fmt.Errorf("block %d proposer_pub_key does not match active validator %s consensus key",
+				block.Header.Height, expectedProposer.Address)
 		}
 	} else if activeCount > 1 {
 		return fmt.Errorf("block %d missing BFT commit certificate for %d active validators", block.Header.Height, activeCount)
@@ -735,7 +785,7 @@ func (n *Node) registerP2PRoutes(mux *http.ServeMux) {
 		}
 		writeRPCJSON(w, http.StatusOK, HandshakeResponse{
 			Peer:  n.LocalPeerInfo(),
-			Peers: n.Peers(),
+			Peers: n.PublicPeers(),
 		})
 	})
 

@@ -19,7 +19,26 @@ const (
 	ProfileDev     = "dev"
 	ProfileTestnet = "testnet"
 	ProfileMainnet = "mainnet"
+
+	// NodeRole constants control whether a node participates in BFT consensus or acts as a sentry/full relay.
+	NodeRoleValidator = "validator"
+	NodeRoleSentry    = "sentry"
+	NodeRoleFull      = "full"
 )
+
+// NormalizeNodeRole validates and normalizes a node role string (empty defaults to "validator").
+func NormalizeNodeRole(raw string) (string, error) {
+	role := strings.ToLower(strings.TrimSpace(raw))
+	if role == "" {
+		return NodeRoleValidator, nil
+	}
+	switch role {
+	case NodeRoleValidator, NodeRoleSentry, NodeRoleFull:
+		return role, nil
+	default:
+		return "", fmt.Errorf("invalid node role %q (expected validator, sentry, or full)", raw)
+	}
+}
 
 // ValidatorNodeConfig defines the versioned validator/node runtime configuration template.
 type ValidatorNodeConfig struct {
@@ -38,6 +57,10 @@ type ValidatorNodeConfig struct {
 	WebhooksConfig         string   `json:"webhooks_config,omitempty"`
 	SealedKeyPath          string   `json:"sealed_key_path,omitempty"`
 	SealedKeyFile          string   `json:"sealed_key_file,omitempty"`
+	SignerSocket           string   `json:"signer_socket,omitempty"`
+	Role                   string   `json:"role,omitempty"`
+	PrivatePeers           []string `json:"private_peers,omitempty"`
+	DisablePEX             bool     `json:"disable_pex,omitempty"`
 }
 
 // EffectiveSealedKeyPath returns the configured sealed key path from either sealed_key_file or sealed_key_path.
@@ -157,8 +180,16 @@ func ValidateValidatorValidatorNodeConfig(cfg ValidatorNodeConfig) error {
 	if cfg.RateLimitRPS < 0 {
 		return errors.New("rate_limit_rps must be >= 0")
 	}
+	if _, err := NormalizeNodeRole(cfg.Role); err != nil {
+		return err
+	}
 	for i, peer := range cfg.Peers {
 		if err := validateHTTPURL(fmt.Sprintf("peers[%d]", i), peer); err != nil {
+			return err
+		}
+	}
+	for i, peer := range cfg.PrivatePeers {
+		if err := validateHTTPURL(fmt.Sprintf("private_peers[%d]", i), peer); err != nil {
 			return err
 		}
 	}
@@ -169,8 +200,9 @@ func ValidateValidatorValidatorNodeConfig(cfg ValidatorNodeConfig) error {
 		if cfg.RateLimitRPS <= 0 {
 			return errors.New("mainnet profile requires rate_limit_rps > 0")
 		}
-		if cfg.EffectiveSealedKeyPath() == "" {
-			return errors.New("mainnet profile requires sealed_key_path or sealed_key_file")
+		role, _ := NormalizeNodeRole(cfg.Role)
+		if role == NodeRoleValidator && cfg.EffectiveSealedKeyPath() == "" && strings.TrimSpace(cfg.SignerSocket) == "" {
+			return errors.New("mainnet profile requires sealed_key_path, sealed_key_file, or signer_socket")
 		}
 	}
 	return nil

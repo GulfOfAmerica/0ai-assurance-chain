@@ -950,6 +950,8 @@ func run(args []string) error {
 		return runFees(args[1:])
 	case "upgrade":
 		return runUpgrade(args[1:])
+	case "signer":
+		return runSigner(args[1:])
 	case "tx":
 		return runTx(args[1:])
 	case "localnet":
@@ -991,7 +993,7 @@ func run(args []string) error {
 
 func usageError() error {
 	return errors.New(
-		"usage: 0aid <version|module-map|module-plan|identity-plan|signer-manifest|signer-rotation-receipt|signer-rotation-approve|signer-rotation-finalize|signer-rotation-activate|signer-rotation-apply|signer-rotation-verify|signer-rotation-ledger-append|signer-rotation-ledger-reconcile|signer-rotation-ledger-export|signer-rotation-ledger-verify-export|signer-rotation-ledger-archive-index|signer-rotation-ledger-promote|signer-rotation-ledger-verify-promotion|signer-rotation-ledger-retained-inventory|signer-rotation-ledger-continuity-manifest|show-plan|init-genesis|render-validator|render-identity|init-node|collect-validator|assemble-genesis|assemble-localnet|keys|node|p2p|fees|upgrade|tx|localnet|explorer|security|events|proof|checkpoint|staking|webhooks|policy|bench|config|genesis|modules|registry|attestation|audit> [flags]",
+		"usage: 0aid <version|module-map|module-plan|identity-plan|signer-manifest|signer-rotation-receipt|signer-rotation-approve|signer-rotation-finalize|signer-rotation-activate|signer-rotation-apply|signer-rotation-verify|signer-rotation-ledger-append|signer-rotation-ledger-reconcile|signer-rotation-ledger-export|signer-rotation-ledger-verify-export|signer-rotation-ledger-archive-index|signer-rotation-ledger-promote|signer-rotation-ledger-verify-promotion|signer-rotation-ledger-retained-inventory|signer-rotation-ledger-continuity-manifest|show-plan|init-genesis|render-validator|render-identity|init-node|collect-validator|assemble-genesis|assemble-localnet|keys|node|p2p|fees|upgrade|signer|tx|localnet|explorer|security|events|proof|checkpoint|staking|webhooks|policy|bench|config|genesis|modules|registry|attestation|audit> [flags]",
 	)
 }
 

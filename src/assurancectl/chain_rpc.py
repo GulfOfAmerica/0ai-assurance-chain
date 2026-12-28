@@ -263,6 +263,10 @@ class ChainRPCClient:
         """Fetch the active governance-scheduled upgrade plan, halt status, and upgrade history."""
         return self._get("/upgrade/plan")
 
+    def validator_key_rotations(self) -> dict[str, Any]:
+        """Fetch the on-chain validator consensus key rotation audit log."""
+        return self._get("/validators/key-rotations")
+
     def tx_receipt(self, tx_hash: str) -> dict[str, Any]:
         """Fetch the persistent execution receipt, events, and Merkle proof for a committed transaction."""
         clean = (tx_hash or "").strip()
@@ -354,6 +358,7 @@ def main(argv: list[str] | None = None) -> int:
             "fees",
             "tx-receipt",
             "upgrade-plan",
+            "validator-key-rotations",
             "index-txs",
             "index-attestations",
             "index-proposals",
@@ -379,6 +384,8 @@ def main(argv: list[str] | None = None) -> int:
             out = client.fees()
         elif args.command == "upgrade-plan":
             out = client.upgrade_plan()
+        elif args.command == "validator-key-rotations":
+            out = client.validator_key_rotations()
         elif args.command == "tx-receipt":
             out = client.tx_receipt(args.tx_hash or "")
         elif args.command == "index-txs":

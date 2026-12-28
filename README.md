@@ -19,7 +19,7 @@
 - **Verifiable external audits:** BFT-anchored, optionally Ed25519 auditor-signed `ExternalAuditBundle` files (`GET /audit/bundle`, `0aid audit verify`).
 - **Zero-plaintext-key operations:** deterministic key derivation and AES-256-GCM sealed validator keys, unsealed only in memory.
 
-Current release: [`v2.5.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.5.0). See [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md).
+Current release: [`v2.6.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.6.0). See [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md).
 
 ## Live Network: `0ai-mainnet-1`
 
@@ -138,7 +138,7 @@ All `0aid tx` subcommands and the `0aid security` transaction subcommands accept
 
 ## Performance & Verification
 
-- **276** Go tests pass under `go test -race ./...`; **235** Python tests pass.
+- **282** Go tests pass under `go test -race ./...`; **236** Python tests pass.
 - **Zero third-party Go dependencies** (`go.mod` declares only the standard library); the Python package declares `dependencies = []`.
 - `0aid bench --txs 500 --block-size 50` measured **908.6 TPS** with a **19.8 ms** `VerifyChain` replay on an AMD Ryzen 7 9800X3D.
 - Five GitHub Actions workflows gate every change: `CI`, `Release`, `Coverage`, `Lint and Python matrix`, and `External Audit`.

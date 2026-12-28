@@ -44,18 +44,24 @@ type NodeStatus struct {
 	ProposalCount       int    `json:"proposal_count"`
 	AttestationCount    int    `json:"attestation_count"`
 	UpgradeHaltRequired bool   `json:"upgrade_halt_required,omitempty"`
+	NodeRole            string `json:"node_role,omitempty"`
+	SignerBackend       string `json:"signer_backend,omitempty"`
+	PEXEnabled          bool   `json:"pex_enabled"`
 }
 
 // ServeOptions configures the RPC server, optional dedicated P2P server, peers/seeds, and block interval.
 type ServeOptions struct {
-	RPCAddr     string
-	P2PAddr     string
-	MetricsAddr string
-	P2PURL      string
-	Peers       []string
-	Seeds       []string
-	BlockTime   time.Duration
-	OnListen    func(rpcAddr net.Addr, p2pAddr net.Addr)
+	RPCAddr      string
+	P2PAddr      string
+	MetricsAddr  string
+	P2PURL       string
+	Peers        []string
+	Seeds        []string
+	PrivatePeers []string
+	Role         string
+	DisablePEX   bool
+	BlockTime    time.Duration
+	OnListen     func(rpcAddr net.Addr, p2pAddr net.Addr)
 }
 
 // Node runs the 0AI Assurance Network appchain engine, mempool, BFT block producer, P2P gossip, and HTTP RPC server.
@@ -68,11 +74,15 @@ type Node struct {
 	genesisHash     string
 	startedAt       time.Time
 	proposer        KeyPair
+	signer          ConsensusSigner
+	role            string
+	disablePEX      bool
 	mempool         []Transaction
 	memSet          map[string]struct{}
 	txIndex         map[string]TxLocation
 	peers           map[string]PeerInfo
 	configuredPeers map[string]struct{}
+	privatePeers    map[string]struct{}
 	p2pURL          string
 	round           uint32
 	httpClient      *http.Client
@@ -118,11 +128,14 @@ func OpenNodeWithKey(home string, key *KeyPair) (*Node, error) {
 		genesisHash:     store.LoadGenesisHash(blocks),
 		startedAt:       time.Now().UTC(),
 		proposer:        proposer,
+		signer:          NewLocalSigner(proposer),
+		role:            NodeRoleValidator,
 		mempool:         make([]Transaction, 0),
 		memSet:          make(map[string]struct{}),
 		txIndex:         txIndex,
 		peers:           make(map[string]PeerInfo),
 		configuredPeers: make(map[string]struct{}),
+		privatePeers:    make(map[string]struct{}),
 		httpClient:      &http.Client{Timeout: 3 * time.Second},
 		events:          NewEventHub(),
 	}
@@ -136,6 +149,133 @@ func OpenNodeWithKey(home string, key *KeyPair) (*Node, error) {
 		node.webhooks = d
 	}
 	return node, nil
+}
+
+// OpenNodeWithSigner opens a chain store using a pluggable ConsensusSigner (such as SocketSigner)
+// with zero private key material required on the node process or disk.
+func OpenNodeWithSigner(home string, signer ConsensusSigner) (*Node, error) {
+	if signer == nil {
+		return nil, errors.New("consensus signer is required")
+	}
+	store, state, blocks, err := OpenStoreWithoutKey(home)
+	if err != nil {
+		return nil, err
+	}
+	txIndex := make(map[string]TxLocation)
+	for _, b := range blocks {
+		for idx, tx := range b.Transactions {
+			txIndex[tx.Hash] = TxLocation{Height: b.Header.Height, Index: idx}
+		}
+	}
+	node := &Node{
+		store:           store,
+		state:           state,
+		blocks:          blocks,
+		baseHeight:      blocks[0].Header.Height,
+		genesisHash:     store.LoadGenesisHash(blocks),
+		startedAt:       time.Now().UTC(),
+		proposer:        KeyPair{Address: signer.Address()},
+		signer:          signer,
+		role:            NodeRoleValidator,
+		mempool:         make([]Transaction, 0),
+		memSet:          make(map[string]struct{}),
+		txIndex:         txIndex,
+		peers:           make(map[string]PeerInfo),
+		configuredPeers: make(map[string]struct{}),
+		privatePeers:    make(map[string]struct{}),
+		httpClient:      &http.Client{Timeout: 3 * time.Second},
+		events:          NewEventHub(),
+	}
+	if targets, found, err := loadHomeWebhooks(store.Home); err != nil {
+		return nil, err
+	} else if found && len(targets) > 0 {
+		d, derr := NewWebhookDispatcher(targets)
+		if derr != nil {
+			return nil, derr
+		}
+		node.webhooks = d
+	}
+	return node, nil
+}
+
+// SetRole configures the node's operational role ("validator", "sentry", or "full").
+func (n *Node) SetRole(raw string) error {
+	role, err := NormalizeNodeRole(raw)
+	if err != nil {
+		return err
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.role = role
+	return nil
+}
+
+// Role returns the node's normalized operational role.
+func (n *Node) Role() string {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.roleLocked()
+}
+
+func (n *Node) roleLocked() string {
+	if strings.TrimSpace(n.role) == "" {
+		return NodeRoleValidator
+	}
+	return n.role
+}
+
+// SetDisablePEX enables or disables periodic peer exchange (PEX) discovery.
+func (n *Node) SetDisablePEX(disable bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.disablePEX = disable
+}
+
+// PEXEnabled reports whether periodic peer exchange (PEX) is active.
+func (n *Node) PEXEnabled() bool {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return !n.disablePEX
+}
+
+// SetPrivatePeers registers peer URLs (e.g. validator P2P endpoints behind a sentry)
+// that must never be exposed via GET /p2p/peers, /p2p/handshake, or PEX gossip.
+func (n *Node) SetPrivatePeers(peerURLs []string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.privatePeers == nil {
+		n.privatePeers = make(map[string]struct{})
+	}
+	for _, raw := range peerURLs {
+		u := normalizeURL(raw)
+		if u == "" || u == n.p2pURL {
+			continue
+		}
+		n.privatePeers[u] = struct{}{}
+	}
+}
+
+func (n *Node) signerLocked() ConsensusSigner {
+	if n.signer != nil {
+		return n.signer
+	}
+	return NewLocalSigner(n.proposer)
+}
+
+// localValidatorAddressLocked returns the on-chain validator address corresponding to this node's
+// active ConsensusSigner, seamlessly handling live consensus key rotations where the signer's
+// public key matches val.PubKey even though val.Address was derived from the original key.
+func (n *Node) localValidatorAddressLocked() string {
+	signer := n.signerLocked()
+	pk := signer.PubKeyHex()
+	if pk != "" && n.state != nil {
+		for _, v := range n.state.Validators {
+			if v != nil && strings.EqualFold(v.PubKey, pk) {
+				return v.Address
+			}
+		}
+	}
+	return signer.Address()
 }
 
 // Status returns a snapshot of the node's current chain, P2P, and BFT consensus status.
@@ -156,6 +296,7 @@ func (n *Node) Status() (NodeStatus, error) {
 		ver = strings.TrimSpace(n.softwareVersion)
 	}
 	haltReq, _ := n.upgradeHaltRequiredLocked()
+	signer := n.signerLocked()
 	return NodeStatus{
 		Version:             ver,
 		Commit:              cmt,
@@ -165,7 +306,7 @@ func (n *Node) Status() (NodeStatus, error) {
 		Height:              n.state.Height,
 		LastBlockHash:       n.state.LastBlockHash,
 		StateRoot:           root,
-		Proposer:            n.proposer.Address,
+		Proposer:            n.localValidatorAddressLocked(),
 		NextProposer:        nextProp.Address,
 		P2PURL:              n.p2pURL,
 		PeerCount:           len(n.peers),
@@ -177,6 +318,9 @@ func (n *Node) Status() (NodeStatus, error) {
 		ProposalCount:       len(n.state.Proposals),
 		AttestationCount:    len(n.state.Attestations),
 		UpgradeHaltRequired: haltReq,
+		NodeRole:            n.roleLocked(),
+		SignerBackend:       signer.Backend(),
+		PEXEnabled:          !n.disablePEX,
 	}, nil
 }
 
@@ -237,6 +381,10 @@ func (n *Node) ProduceBlock(allowEmpty bool) (*Block, error) {
 // ProduceBlockAtRound proposes and finalizes a block for (localHeight+1, round) if this node is the expected proposer.
 func (n *Node) ProduceBlockAtRound(allowEmpty bool, round uint32) (*Block, error) {
 	n.mu.RLock()
+	if n.roleLocked() != NodeRoleValidator {
+		n.mu.RUnlock()
+		return nil, nil
+	}
 	if halt, plan := n.upgradeHaltRequiredLocked(); halt {
 		curHeight := n.state.Height
 		curVer := n.softwareVersionLocked()
@@ -257,7 +405,9 @@ func (n *Node) ProduceBlockAtRound(allowEmpty bool, round uint32) (*Block, error
 		n.mu.RUnlock()
 		return nil, err
 	}
-	if expectedProposer.Address != n.proposer.Address {
+	localValAddr := n.localValidatorAddressLocked()
+	signer := n.signerLocked()
+	if expectedProposer.Address != localValAddr {
 		n.mu.RUnlock()
 		return nil, nil
 	}
@@ -293,7 +443,7 @@ func (n *Node) ProduceBlockAtRound(allowEmpty bool, round uint32) (*Block, error
 		return nil, nil
 	}
 
-	if err := nextState.EndBlockStaking(nextHeight, n.proposer.Address, included); err != nil {
+	if err := nextState.EndBlockStaking(nextHeight, localValAddr, included); err != nil {
 		return nil, fmt.Errorf("end-block staking at height %d: %w", nextHeight, err)
 	}
 
@@ -312,12 +462,12 @@ func (n *Node) ProduceBlockAtRound(allowEmpty bool, round uint32) (*Block, error
 		},
 		Transactions: included,
 	}
-	if err := candidate.Sign(n.proposer); err != nil {
+	if err := candidate.SignWithSigner(localValAddr, signer); err != nil {
 		return nil, fmt.Errorf("sign block %d: %w", nextHeight, err)
 	}
 
 	// Sign our own BFT precommit vote.
-	selfVote, err := SignPrecommit(chainID, nextHeight, round, candidate.Hash, n.proposer)
+	selfVote, err := SignPrecommitWithSigner(chainID, nextHeight, round, candidate.Hash, localValAddr, signer)
 	if err != nil {
 		return nil, fmt.Errorf("sign self precommit: %w", err)
 	}
@@ -1007,6 +1157,7 @@ func (n *Node) HTTPHandler() http.Handler {
 	n.registerFeeRoutes(mux)
 	n.registerReceiptRoutes(mux)
 	n.registerUpgradeRoutes(mux)
+	n.registerKeyRotationRoutes(mux)
 
 	return n.wrapSecurity(mux)
 }
@@ -1027,6 +1178,10 @@ func (n *Node) Serve(ctx context.Context, rpcAddr string, blockTime time.Duratio
 // ServeWithOptions starts the RPC server, optional dedicated P2P server, peer handshakes,
 // catch-up sync, and periodic BFT block production until ctx is canceled.
 func (n *Node) ServeWithOptions(ctx context.Context, opts ServeOptions) error {
+	if err := n.SetRole(opts.Role); err != nil {
+		return err
+	}
+	n.SetDisablePEX(opts.DisablePEX)
 	rpcLn, err := net.Listen("tcp", opts.RPCAddr)
 	if err != nil {
 		return fmt.Errorf("listen rpc %s: %w", opts.RPCAddr, err)
@@ -1119,14 +1274,17 @@ func (n *Node) ServeWithOptions(ctx context.Context, opts ServeOptions) error {
 		opts.OnListen(rpcLn.Addr(), pAddr)
 	}
 
-	// Connect to configured seeds and peers asynchronously, run PEX peer exchange, then catch up.
-	allBootstrap := append(append([]string{}, opts.Seeds...), opts.Peers...)
+	// Register private peers (hidden from public /p2p/peers & PEX) and connect to all configured peers.
+	n.SetPrivatePeers(opts.PrivatePeers)
+	allBootstrap := append(append(append([]string{}, opts.Seeds...), opts.Peers...), opts.PrivatePeers...)
 	n.SetConfiguredPeers(allBootstrap)
 	connectAll := func() {
 		for _, peerURL := range allBootstrap {
 			_ = n.ConnectPeer(peerURL)
 		}
-		n.ExchangePeers()
+		if n.PEXEnabled() {
+			n.ExchangePeers()
+		}
 		_, _ = n.SyncFromPeers()
 	}
 	if len(allBootstrap) > 0 {
@@ -1170,7 +1328,9 @@ func (n *Node) ServeWithOptions(ctx context.Context, opts ServeOptions) error {
 			if len(allBootstrap) > 0 {
 				connectAll()
 			} else if len(n.Peers()) > 0 {
-				n.ExchangePeers()
+				if n.PEXEnabled() {
+					n.ExchangePeers()
+				}
 				_, _ = n.SyncFromPeers()
 			}
 		}

@@ -219,7 +219,7 @@ func BuildCheckpoint(n *Node, height uint64) (AssuranceCheckpoint, []Validator, 
 		return AssuranceCheckpoint{}, nil, found, err
 	}
 	n.mu.RLock()
-	signer := n.proposer
+	signer := n.signerLocked()
 	n.mu.RUnlock()
 
 	vals := validatorsFromMap(ctx.commitVals)
@@ -233,7 +233,7 @@ func BuildCheckpoint(n *Node, height uint64) (AssuranceCheckpoint, []Validator, 
 		SignerEpoch:      ctx.state.SignerEpoch,
 		ValidatorSetHash: ValidatorSetHash(vals),
 		Commit:           ctx.block.Commit,
-		NodeSigner:       signer.Address,
+		NodeSigner:       signer.Address(),
 		NodePubKey:       signer.PubKeyHex(),
 	}
 	hash, err := cp.ComputeCheckpointHash()
@@ -241,7 +241,7 @@ func BuildCheckpoint(n *Node, height uint64) (AssuranceCheckpoint, []Validator, 
 		return AssuranceCheckpoint{}, nil, true, err
 	}
 	cp.CheckpointHash = hash
-	sig, err := SignBytes(signer.PrivateKey, CheckpointSignBytes(hash))
+	sig, err := SignHexWithSigner(signer, CheckpointSignBytes(hash))
 	if err != nil {
 		return AssuranceCheckpoint{}, nil, true, err
 	}
@@ -363,7 +363,7 @@ func buildCheckpointExact(n *Node, height uint64) (AssuranceCheckpoint, []Valida
 	// checkpointContextAt(0) returns the tip; rebuild from block 0 directly.
 	n.mu.RLock()
 	genesisBlock := n.blocks[0]
-	signer := n.proposer
+	signer := n.signerLocked()
 	genesis, gerr := n.store.LoadGenesis()
 	n.mu.RUnlock()
 	if gerr != nil {
@@ -385,7 +385,7 @@ func buildCheckpointExact(n *Node, height uint64) (AssuranceCheckpoint, []Valida
 		SignerEpoch:      state.SignerEpoch,
 		ValidatorSetHash: ValidatorSetHash(vals),
 		Commit:           genesisBlock.Commit,
-		NodeSigner:       signer.Address,
+		NodeSigner:       signer.Address(),
 		NodePubKey:       signer.PubKeyHex(),
 	}
 	hash, err := cp.ComputeCheckpointHash()
@@ -393,7 +393,7 @@ func buildCheckpointExact(n *Node, height uint64) (AssuranceCheckpoint, []Valida
 		return AssuranceCheckpoint{}, nil, true, err
 	}
 	cp.CheckpointHash = hash
-	sig, err := SignBytes(signer.PrivateKey, CheckpointSignBytes(hash))
+	sig, err := SignHexWithSigner(signer, CheckpointSignBytes(hash))
 	if err != nil {
 		return AssuranceCheckpoint{}, nil, true, err
 	}
