@@ -534,12 +534,10 @@ const explorerHTML = `<!DOCTYPE html>
       pre.textContent = state.rawMetrics || "(no metrics)";
       return;
     }
-    var lines = (state.rawMetrics || "").split("
-").filter(function(l) {
+    var lines = (state.rawMetrics || "").split("\n").filter(function(l) {
       return l.toLowerCase().indexOf(q) !== -1;
     });
-    pre.textContent = lines.length ? lines.join("
-") : "(no matching metrics)";
+    pre.textContent = lines.length ? lines.join("\n") : "(no matching metrics)";
   }
 
   async function refreshAll() {
