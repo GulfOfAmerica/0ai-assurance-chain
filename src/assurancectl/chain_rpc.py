@@ -220,6 +220,17 @@ class ChainRPCClient:
         """Fetch webhook alert dispatcher status (targets are redacted and never include secrets)."""
         return self._get("/webhooks/status")
 
+    def get_policies(self) -> dict[str, Any]:
+        """List on-chain assurance compliance policies, sorted by policy_id."""
+        return self._get("/policies")
+
+    def evaluate_policy(self, service_id: str) -> dict[str, Any]:
+        """Evaluate enabled assurance policies against live state for a service."""
+        svc = (service_id or "").strip()
+        if not svc:
+            raise ValueError("service_id is required")
+        return self._get("/policies/evaluate", {"service_id": svc})
+
     def readiness(self) -> dict[str, Any]:
         """Aggregate live chain health, governance, registry, and cryptographic verification into a readiness report."""
         st = self.status()

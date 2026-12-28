@@ -474,6 +474,9 @@ type ChainState struct {
 	Delegations      map[string]Delegation `json:"delegations,omitempty"`
 	UnbondingEntries []UnbondingEntry      `json:"unbonding_entries,omitempty"`
 	StakingRewards   map[string]uint64     `json:"staking_rewards,omitempty"`
+
+	// Optional Milestone 13 assurance policies, committed to the state root only once non-empty.
+	Policies map[string]AssurancePolicy `json:"policies,omitempty"`
 }
 
 // StateRoot computes a deterministic SHA-256 commitment over the entire ChainState
@@ -571,6 +574,7 @@ func (s *ChainState) StateRoot() (string, error) {
 		Delegations        []Delegation           `json:"delegations,omitempty"`
 		UnbondingEntries   []UnbondingEntry       `json:"unbonding_entries,omitempty"`
 		StakingRewards     []StakingReward        `json:"staking_rewards,omitempty"`
+		Policies           []AssurancePolicy      `json:"policies,omitempty"`
 	}{
 		ChainID:            s.ChainID,
 		BaseDenom:          s.BaseDenom,
@@ -600,6 +604,7 @@ func (s *ChainState) StateRoot() (string, error) {
 		Delegations:        sortedDelegations(s.Delegations),
 		UnbondingEntries:   sortedUnbondingEntries(s.UnbondingEntries),
 		StakingRewards:     sortedStakingRewards(s.StakingRewards),
+		Policies:           sortedPolicies(s.Policies),
 	}
 	raw, err := CanonicalJSON(canonical)
 	if err != nil {

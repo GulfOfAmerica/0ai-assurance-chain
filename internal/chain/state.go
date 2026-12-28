@@ -213,6 +213,7 @@ func (s *ChainState) Clone() *ChainState {
 		Delegations:        make(map[string]Delegation, len(s.Delegations)),
 		UnbondingEntries:   append([]UnbondingEntry(nil), s.UnbondingEntries...),
 		StakingRewards:     make(map[string]uint64, len(s.StakingRewards)),
+		Policies:           make(map[string]AssurancePolicy, len(s.Policies)),
 	}
 	for k, v := range s.FeeSplitBps {
 		cp.FeeSplitBps[k] = v
@@ -272,6 +273,9 @@ func (s *ChainState) Clone() *ChainState {
 	for k, v := range s.StakingRewards {
 		cp.StakingRewards[k] = v
 	}
+	for k, v := range s.Policies {
+		cp.Policies[k] = v
+	}
 	return cp
 }
 
@@ -298,6 +302,7 @@ func (s *ChainState) ensureSecurityMaps() {
 	s.ensureSlashingMap()
 	s.ensureMultisigMaps()
 	s.ensureStakingMaps()
+	s.ensurePolicyMap()
 }
 
 func (s *ChainState) getOrCreateAccount(addr string) *Account {
@@ -690,6 +695,10 @@ func (s *ChainState) ApplyTransaction(tx Transaction, blockHeight uint64, blockT
 		}
 	case TxTypeClaimRewards:
 		if err := s.applyClaimRewards(tx, sender); err != nil {
+			return err
+		}
+	case TxTypePolicySet:
+		if err := s.applyPolicySet(tx, sender, blockHeight); err != nil {
 			return err
 		}
 	default:

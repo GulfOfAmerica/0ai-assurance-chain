@@ -177,6 +177,51 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
         if parsed.path == "/registry/releases":
             self._send(200, {"releases": [{"key": "svc-1@v1.0.0", "service_id": "svc-1", "status": "active"}]})
             return
+        if parsed.path == "/policies":
+            self._send(
+                200,
+                {
+                    "policies": [
+                        {
+                            "policy_id": "pol-a",
+                            "name": "Baseline",
+                            "service_id": "*",
+                            "require_passed_attestation": False,
+                            "block_on_critical_cvd": True,
+                            "block_on_high_cvd": False,
+                            "max_open_findings": 0,
+                            "enabled": True,
+                            "updated_by": "0ai1aaa",
+                            "updated_height": 3,
+                        }
+                    ]
+                },
+            )
+            return
+        if parsed.path == "/policies/evaluate":
+            svc = qs.get("service_id", [""])[0]
+            if not svc:
+                self._send(400, {"error": "service_id is required"})
+                return
+            self._send(
+                200,
+                {
+                    "service_id": svc,
+                    "compliant": svc != "svc-bad",
+                    "checked_policies": ["pol-a"],
+                    "violations": []
+                    if svc != "svc-bad"
+                    else [
+                        {
+                            "policy_id": "pol-a",
+                            "code": "open_critical_cvd",
+                            "message": "open critical finding",
+                            "finding_ids": ["f-1"],
+                        }
+                    ],
+                },
+            )
+            return
         self._send(404, {"error": "unknown route"})
 
 
@@ -434,6 +479,21 @@ class MerkleProofTests(unittest.TestCase):
         self.assertTrue(status["targets"][0]["signed"])
         self.assertNotIn("secret", json.dumps(status))
         self.assertEqual(status["total_delivered"], 4)
+
+
+    def test_policy_endpoints(self) -> None:
+        client = ChainRPCClient(self.base_url)
+        policies = client.get_policies()["policies"]
+        self.assertEqual(policies[0]["policy_id"], "pol-a")
+        self.assertTrue(policies[0]["block_on_critical_cvd"])
+        ok = client.evaluate_policy("svc-good")
+        self.assertTrue(ok["compliant"])
+        self.assertEqual(ok["violations"], [])
+        bad = client.evaluate_policy(" svc-bad ")
+        self.assertFalse(bad["compliant"])
+        self.assertEqual(bad["violations"][0]["code"], "open_critical_cvd")
+        with self.assertRaises(ValueError):
+            client.evaluate_policy("  ")
 
 
 class WebhookSignatureTests(unittest.TestCase):

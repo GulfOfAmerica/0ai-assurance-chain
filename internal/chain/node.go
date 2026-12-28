@@ -954,6 +954,7 @@ func (n *Node) HTTPHandler() http.Handler {
 	n.registerCheckpointRoutes(mux)
 	n.registerStakingRoutes(mux)
 	n.registerWebhookRoutes(mux)
+	n.registerPolicyRoutes(mux)
 
 	return n.wrapSecurity(mux)
 }

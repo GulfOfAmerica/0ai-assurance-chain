@@ -280,7 +280,7 @@ func runNode(args []string) error {
 
 func runTx(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: 0aid tx <transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service> [flags]")
+		return errors.New("usage: 0aid tx <transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service|multisig-create|multisig-propose|multisig-approve|delegate|undelegate|claim-rewards|policy-set> [flags]")
 	}
 	sub := args[0]
 	fs := flag.NewFlagSet("tx "+sub, flag.ContinueOnError)
@@ -331,6 +331,19 @@ func runTx(args []string) error {
 		metadataDigest      *string
 		version             *string
 		uphold              *bool
+
+		msID          *string
+		msOwners      *string
+		msThreshold   *uint64
+		msProposalID  *string
+		stakingVal    *string
+		policyName    *string
+		policyService *string
+		policyAttest  *bool
+		policyCrit    *bool
+		policyHigh    *bool
+		policyMaxOpen *uint64
+		policyEnabled *bool
 	)
 
 	switch sub {
@@ -395,6 +408,36 @@ func runTx(args []string) error {
 		attestationID = fs.String("id", "", "appealed attestation ID")
 		uphold = fs.Bool("uphold", false, "true to uphold appeal (revoke attestation), false to reject appeal (finalize)")
 		notes = fs.String("notes", "", "resolution notes")
+	case "multisig-create":
+		msID = fs.String("id", "", "unique multisig vault ID")
+		title = fs.String("title", "", "optional vault title")
+		msOwners = fs.String("owners", "", "comma-separated owner 0ai1 addresses")
+		msThreshold = fs.Uint64("threshold", 1, "approval threshold M (1 <= M <= owners)")
+		deposit = fs.Uint64("deposit", 0, "optional initial vault deposit in base denom")
+	case "multisig-propose":
+		msProposalID = fs.String("proposal-id", "", "unique multisig proposal ID")
+		msID = fs.String("multisig-id", "", "multisig vault ID")
+		to = fs.String("to", "", "recipient 0ai1 address")
+		amount = fs.Uint64("amount", 0, "amount in base denom")
+		memo = fs.String("memo", "", "optional memo")
+	case "multisig-approve":
+		msProposalID = fs.String("proposal-id", "", "pending multisig proposal ID")
+	case "delegate":
+		stakingVal = fs.String("validator", "", "validator ID or operator address")
+		amount = fs.Uint64("amount", 0, "amount to delegate in base denom")
+	case "undelegate":
+		stakingVal = fs.String("validator", "", "validator ID or operator address")
+		amount = fs.Uint64("amount", 0, "amount to undelegate in base denom")
+	case "claim-rewards":
+	case "policy-set":
+		msID = fs.String("id", "", "policy ID")
+		policyName = fs.String("name", "", "policy name")
+		policyService = fs.String("service-id", "", "service ID or * for all services")
+		policyAttest = fs.Bool("require-passed-attestation", false, "require a finalized passing attestation")
+		policyCrit = fs.Bool("block-on-critical", false, "non-compliant while an open critical CVD finding exists")
+		policyHigh = fs.Bool("block-on-high", false, "non-compliant while an open high CVD finding exists")
+		policyMaxOpen = fs.Uint64("max-open-findings", 0, "maximum open findings (0 = unlimited)")
+		policyEnabled = fs.Bool("enabled", true, "whether the policy is enabled (true|false)")
 	case "attest":
 		attestationID = fs.String("id", "", "unique attestation ID")
 		serviceID = fs.String("service", "", "governed service ID")
@@ -404,7 +447,7 @@ func runTx(args []string) error {
 		notes = fs.String("notes", "", "optional auditor notes")
 		bond = fs.Uint64("bond", chain.DefaultMinAuditorBond, "auditor bond in base denom")
 	default:
-		return errors.New("usage: 0aid tx <transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service> [flags]")
+		return errors.New("usage: 0aid tx <transfer|validator-update|gov-propose|gov-vote|gov-tally|gov-execute|attest|appeal-attestation|finalize-attestation|resolve-appeal|register-service|propose-release|activate-release|retire-service|multisig-create|multisig-propose|multisig-approve|delegate|undelegate|claim-rewards|policy-set> [flags]")
 	}
 
 	if err := fs.Parse(args[1:]); err != nil {
@@ -553,6 +596,49 @@ func runTx(args []string) error {
 			AttestationID:   *attestationID,
 			Uphold:          *uphold,
 			ResolutionNotes: *notes,
+		}
+	case "multisig-create":
+		txType = chain.TxTypeMultisigCreate
+		payload = chain.MultisigCreatePayload{
+			MultisigID:          *msID,
+			Title:               *title,
+			Owners:              splitCSV(*msOwners),
+			Threshold:           *msThreshold,
+			InitialDepositU0AIG: *deposit,
+		}
+	case "multisig-propose":
+		txType = chain.TxTypeMultisigPropose
+		payload = chain.MultisigProposePayload{
+			ProposalID: *msProposalID,
+			MultisigID: *msID,
+			Recipient:  *to,
+			Amount:     *amount,
+			Memo:       *memo,
+		}
+	case "multisig-approve":
+		txType = chain.TxTypeMultisigApprove
+		payload = chain.MultisigApprovePayload{ProposalID: *msProposalID}
+	case "delegate":
+		txType = chain.TxTypeDelegate
+		payload = chain.DelegatePayload{Validator: *stakingVal, Amount: *amount}
+	case "undelegate":
+		txType = chain.TxTypeUndelegate
+		payload = chain.UndelegatePayload{Validator: *stakingVal, Amount: *amount}
+	case "claim-rewards":
+		txType = chain.TxTypeClaimRewards
+		payload = chain.ClaimRewardsPayload{}
+	case "policy-set":
+		txType = chain.TxTypePolicySet
+		enabled := *policyEnabled
+		payload = chain.PolicySetPayload{
+			PolicyID:                 *msID,
+			Name:                     *policyName,
+			ServiceID:                *policyService,
+			RequirePassedAttestation: *policyAttest,
+			BlockOnCriticalCVD:       *policyCrit,
+			BlockOnHighCVD:           *policyHigh,
+			MaxOpenFindings:          *policyMaxOpen,
+			Enabled:                  &enabled,
 		}
 	case "attest":
 		txType = chain.TxTypeAttestationSubmit

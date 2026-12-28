@@ -464,6 +464,10 @@ const explorerHTML = `<!DOCTYPE html>
       </div>
       <div class="table-wrap"><table id="tbl-findings"></table></div>
     </div>
+    <div class="card">
+      <div class="card-head"><h2 class="card-title">Compliance Policies (/policies)</h2><span id="policies-summary" class="badge badge-blue">0 policies</span></div>
+      <div class="table-wrap"><table id="tbl-policies"></table></div>
+    </div>
   </section>
 
   <section id="tab-multisig" class="tab-panel">
@@ -683,7 +687,8 @@ const explorerHTML = `<!DOCTYPE html>
         fetchJSON("/staking/delegations").catch(function() { return { delegations: [] }; }),
         fetchJSON("/staking/unbonding").catch(function() { return { unbonding: [] }; }),
         fetchJSON("/staking/rewards").catch(function() { return { rewards: [], total_accrued: 0 }; }),
-        fetchJSON("/webhooks/status").catch(function() { return { enabled: false, targets: [], total_delivered: 0, total_failed: 0, total_dropped: 0 }; })
+        fetchJSON("/webhooks/status").catch(function() { return { enabled: false, targets: [], total_delivered: 0, total_failed: 0, total_dropped: 0 }; }),
+        fetchJSON("/policies").catch(function() { return { policies: [] }; })
       ]);
 
       var st = results[0] || {};
@@ -902,6 +907,32 @@ const explorerHTML = `<!DOCTYPE html>
 
       renderMultisig(results[18] || {}, results[19] || {}, results[20], denom);
       renderStaking(results[21] || {}, results[22] || {}, results[23] || {}, denom);
+      renderPolicies(results[25] || {});
+
+  function renderPolicies(resp) {
+    var policies = (resp && resp.policies) || [];
+    var summary = document.getElementById("policies-summary");
+    if (summary) {
+      var active = policies.filter(function(p) { return !!p.enabled; }).length;
+      summary.textContent = policies.length + (policies.length === 1 ? " policy" : " policies") + " (" + active + " enabled)";
+    }
+    renderTable("tbl-policies", ["ID", "Name", "Service", "Rules", "Updated By", "Height", "Status"], policies.map(function(p) {
+      var rules = [];
+      if (p.require_passed_attestation) rules.push("requires passed attestation");
+      if (p.block_on_critical_cvd) rules.push("blocks on open critical CVD");
+      if (p.block_on_high_cvd) rules.push("blocks on open high CVD");
+      if (p.max_open_findings > 0) rules.push("max open findings " + fmtNum(p.max_open_findings));
+      return [
+        { mono: true, text: p.policy_id || "-" },
+        p.name || "-",
+        { mono: true, text: p.service_id === "*" ? "* (all services)" : (p.service_id || "-") },
+        rules.join("; ") || "no blocking rules",
+        { mono: true, text: shortHash(p.updated_by, 16), title: p.updated_by },
+        fmtNum(p.updated_height),
+        makeBadge(p.enabled ? "enabled" : "disabled", p.enabled ? "green" : "amber")
+      ];
+    }), "No compliance policies");
+  }
 
   function renderPosture(posture) {
     posture = posture || {};
