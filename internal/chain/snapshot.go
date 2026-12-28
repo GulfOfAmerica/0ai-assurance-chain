@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -45,6 +47,20 @@ type SnapshotMeta struct {
 	FilePath      string `json:"file_path,omitempty"`
 }
 
+// LatestSnapshotBundle is the self-contained JSON bundle returned by GET /snapshot/latest
+// for fast state-sync joins (0aid node join --sync-from <rpc>).
+type LatestSnapshotBundle struct {
+	ChainID      string             `json:"chain_id"`
+	GenesisHash  string             `json:"genesis_hash"`
+	Height       uint64             `json:"height"`
+	BlockHash    string             `json:"block_hash"`
+	StateRoot    string             `json:"state_root"`
+	Timestamp    string             `json:"timestamp"`
+	Snapshot     StateSnapshot      `json:"snapshot"`
+	Commit       *CommitCertificate `json:"commit,omitempty"`
+	ValidatorSet []Validator        `json:"validator_set,omitempty"`
+}
+
 type snapshotHashDoc struct {
 	ChainID     string      `json:"chain_id"`
 	GenesisHash string      `json:"genesis_hash"`
@@ -81,8 +97,16 @@ func SnapshotSignBytes(chainID string, height uint64, blockHash, stateRoot, snap
 
 // CreateSnapshot constructs and Ed25519-signs a verifiable StateSnapshot for (state, latestBlock).
 func CreateSnapshot(state *ChainState, latestBlock Block, genesisHash string, signer KeyPair) (StateSnapshot, error) {
+	return CreateSnapshotAt(state, latestBlock, genesisHash, signer, time.Now().UTC().Format(time.RFC3339Nano))
+}
+
+// CreateSnapshotAt constructs and Ed25519-signs a deterministic StateSnapshot using the provided RFC3339 timestamp.
+func CreateSnapshotAt(state *ChainState, latestBlock Block, genesisHash string, signer KeyPair, timestamp string) (StateSnapshot, error) {
 	if state == nil {
 		return StateSnapshot{}, errors.New("state is required to create snapshot")
+	}
+	if strings.TrimSpace(timestamp) == "" {
+		timestamp = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 	cloned := state.Clone()
 	root, err := cloned.StateRoot()
@@ -98,7 +122,7 @@ func CreateSnapshot(state *ChainState, latestBlock Block, genesisHash string, si
 		Height:        latestBlock.Header.Height,
 		BlockHash:     latestBlock.Hash,
 		StateRoot:     root,
-		Timestamp:     time.Now().UTC().Format(time.RFC3339Nano),
+		Timestamp:     timestamp,
 		State:         cloned,
 		LatestBlock:   latestBlock,
 		SignerAddress: signer.Address,
@@ -143,6 +167,11 @@ func VerifySnapshot(snap StateSnapshot, expectedChainID, expectedGenesisHash str
 	}
 	if err := snap.LatestBlock.VerifyIntegrity(); err != nil {
 		return fmt.Errorf("snapshot latest_block integrity failed: %w", err)
+	}
+	if snap.LatestBlock.Commit != nil {
+		if err := VerifyCommitCertificate(snap.LatestBlock.Commit, snap.LatestBlock, snap.State.Validators); err != nil {
+			return fmt.Errorf("snapshot latest_block commit verification failed: %w", err)
+		}
 	}
 
 	recomputedRoot, err := snap.State.StateRoot()
@@ -328,4 +357,127 @@ func parseOptionalUint64(raw string) (uint64, bool, error) {
 		return 0, false, err
 	}
 	return v, true, nil
+}
+
+// VerifyLatestSnapshotBundle verifies a LatestSnapshotBundle fetched from GET /snapshot/latest,
+// checking chain_id, recomputed state root, snapshot hash, Ed25519 signature, and any attached BFT commit certificate.
+func VerifyLatestSnapshotBundle(bundle LatestSnapshotBundle, expectedChainID, expectedGenesisHash string) error {
+	if strings.TrimSpace(bundle.ChainID) == "" {
+		return errors.New("snapshot bundle missing chain_id")
+	}
+	if expectedChainID != "" && bundle.ChainID != expectedChainID {
+		return fmt.Errorf("snapshot bundle chain_id %q does not match expected %q", bundle.ChainID, expectedChainID)
+	}
+	if bundle.ChainID != bundle.Snapshot.ChainID {
+		return fmt.Errorf("snapshot bundle chain_id %q does not match inner snapshot chain_id %q", bundle.ChainID, bundle.Snapshot.ChainID)
+	}
+	if bundle.Height != bundle.Snapshot.Height {
+		return fmt.Errorf("snapshot bundle height %d does not match inner snapshot height %d", bundle.Height, bundle.Snapshot.Height)
+	}
+	if bundle.BlockHash != bundle.Snapshot.BlockHash {
+		return fmt.Errorf("snapshot bundle block_hash %s does not match inner snapshot block_hash %s", bundle.BlockHash, bundle.Snapshot.BlockHash)
+	}
+	if bundle.StateRoot != bundle.Snapshot.StateRoot {
+		return fmt.Errorf("snapshot bundle state_root %s does not match inner snapshot state_root %s", bundle.StateRoot, bundle.Snapshot.StateRoot)
+	}
+	if err := VerifySnapshot(bundle.Snapshot, expectedChainID, expectedGenesisHash); err != nil {
+		return err
+	}
+	if bundle.Commit != nil {
+		if err := VerifyCommitCertificate(bundle.Commit, bundle.Snapshot.LatestBlock, bundle.Snapshot.State.Validators); err != nil {
+			return fmt.Errorf("snapshot bundle commit verification failed: %w", err)
+		}
+	}
+	return nil
+}
+
+// RestoreSnapshotSealed bootstraps a brand-new node data directory from a cryptographically verified
+// StateSnapshot and GenesisConfig while saving only an AES-256-GCM sealed key (node_key.sealed.json).
+func RestoreSnapshotSealed(home string, genesis GenesisConfig, snap StateSnapshot, sealed SealedKeyFile) (*Store, string, error) {
+	if err := VerifySnapshot(snap, genesis.ChainID, ""); err != nil {
+		return nil, "", fmt.Errorf("cannot restore invalid snapshot: %w", err)
+	}
+	st := NewStore(home)
+	if _, err := os.Stat(st.GenesisPath()); err == nil {
+		return nil, "", fmt.Errorf("chain home %s is already initialized", st.Home)
+	}
+	if err := os.MkdirAll(st.Home, 0o755); err != nil {
+		return nil, "", fmt.Errorf("create chain home: %w", err)
+	}
+	sealedPath := filepath.Join(st.Home, "node_key.sealed.json")
+	if err := SaveSealedKeyFile(sealedPath, sealed); err != nil {
+		return nil, "", err
+	}
+	if err := writeJSONAtomic(st.GenesisPath(), genesis, 0o644); err != nil {
+		return nil, "", err
+	}
+	if err := writeJSONAtomic(st.SnapshotAnchorPath(), snap, 0o644); err != nil {
+		return nil, "", err
+	}
+	restoredState := snap.State.Clone()
+	restoredState.Height = snap.Height
+	restoredState.LastBlockHash = snap.BlockHash
+	if err := st.AppendBlock(snap.LatestBlock, restoredState); err != nil {
+		return nil, "", err
+	}
+	return st, sealedPath, nil
+}
+
+// LatestSnapshotBundle builds a deterministic, Ed25519-signed LatestSnapshotBundle of the node's current tip state.
+func (n *Node) LatestSnapshotBundle() (LatestSnapshotBundle, error) {
+	n.mu.RLock()
+	stateCopy := n.state.Clone()
+	latestBlock := n.blocks[len(n.blocks)-1]
+	genHash := n.genesisHash
+	signer := n.proposer
+	n.mu.RUnlock()
+
+	ts := strings.TrimSpace(latestBlock.Header.Timestamp)
+	if ts == "" {
+		ts = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	snap, err := CreateSnapshotAt(stateCopy, latestBlock, genHash, signer, ts)
+	if err != nil {
+		return LatestSnapshotBundle{}, err
+	}
+	return LatestSnapshotBundle{
+		ChainID:      snap.ChainID,
+		GenesisHash:  snap.GenesisHash,
+		Height:       snap.Height,
+		BlockHash:    snap.BlockHash,
+		StateRoot:    snap.StateRoot,
+		Timestamp:    snap.Timestamp,
+		Snapshot:     snap,
+		Commit:       latestBlock.Commit,
+		ValidatorSet: ActiveValidators(stateCopy.Validators),
+	}, nil
+}
+
+// FetchLatestSnapshot downloads a LatestSnapshotBundle from <rpcURL>/snapshot/latest.
+func FetchLatestSnapshot(rpcURL string, client *http.Client) (LatestSnapshotBundle, error) {
+	base := normalizeURL(rpcURL)
+	if base == "" {
+		return LatestSnapshotBundle{}, errors.New("sync-from RPC URL is empty")
+	}
+	if client == nil {
+		client = &http.Client{Timeout: 15 * time.Second}
+	}
+	endpoint := base + "/snapshot/latest"
+	resp, err := client.Get(endpoint)
+	if err != nil {
+		return LatestSnapshotBundle{}, fmt.Errorf("fetch snapshot from %s: %w", endpoint, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, SnapshotBodyLimit))
+	if err != nil {
+		return LatestSnapshotBundle{}, fmt.Errorf("read snapshot response from %s: %w", endpoint, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return LatestSnapshotBundle{}, fmt.Errorf("GET %s failed (%d): %s", endpoint, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var bundle LatestSnapshotBundle
+	if err := json.Unmarshal(body, &bundle); err != nil {
+		return LatestSnapshotBundle{}, fmt.Errorf("decode snapshot bundle from %s: %w", endpoint, err)
+	}
+	return bundle, nil
 }

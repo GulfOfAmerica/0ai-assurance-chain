@@ -1,17 +1,10 @@
 # 0AI Assurance Chain Roadmap
 
-This roadmap covers the next five engineering milestones after [`v2.2.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.2.0) (`fe04efd`). Each milestone ships as a tagged release with the five GitHub Actions workflows green (`CI`, `Release`, `Coverage`, `Lint and Python matrix`, `External Audit`), the Go `-race` suite and Python suite passing, and zero third-party Go dependencies.
+This roadmap covers the next four engineering milestones after [`v2.3.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.3.0). Each milestone ships as a tagged release with the five GitHub Actions workflows green (`CI`, `Release`, `Coverage`, `Lint and Python matrix`, `External Audit`), the Go `-race` suite and Python suite passing, and zero third-party Go dependencies.
 
-Baseline at `v2.2.0`: 9 formal chain modules, AES-256-GCM sealed-key validator startup and transaction signing, one-command `0aid genesis init` and `0aid node join`, signed snapshots with `0aid node sync-snapshot`, a `GET /p2p/peers` listing, Merkle inclusion proofs and BFT light-client verification, and Ed25519-signed external audit bundles. The published `0ai-mainnet-1` genesis is in [`networks/mainnet/`](networks/mainnet).
+Baseline at `v2.3.0`: 9 formal chain modules, AES-256-GCM sealed-key validator startup and transaction signing, one-command `0aid genesis init` and `0aid node join --sync-from <rpc>` snapshot fast-join (`GET /snapshot/latest`), dynamic P2P peer discovery & PEX (`GET /p2p/peers`, `0aid p2p peers`), Explorer live SSE auto-reconnect with P2P peers & block diff view, Merkle inclusion proofs and BFT light-client verification, and Ed25519-signed external audit bundles. The published `0ai-mainnet-1` genesis is in [`networks/mainnet/`](networks/mainnet).
 
-## `v2.3.0` — State Sync, Snapshot Fast-Join & Peer Discovery
-
-- `0aid node join --sync-from <rpc>`: download the latest signed snapshot from a live peer, verify it against the BFT checkpoint and genesis hash, restore it, and replay subsequent blocks before the node serves traffic. Builds on the existing `0aid node sync-snapshot` path and folds it into the join flow.
-- Dynamic P2P peer gossip and exchange: peers advertise and exchange known peer addresses, extending the current `GET /p2p/peers` listing so nodes discover the validator set without a fully static `--peers` list.
-- Explorer: live SSE auto-reconnect for `/events`, plus a block diff view that shows state changes between consecutive blocks.
-- Acceptance: a fresh node joins `0ai-mainnet-1` from a snapshot and reaches the same state root as the existing validators; peer exchange populates `GET /p2p/peers` from a single seed.
-
-## `v2.4.0` — Dynamic Fee Market, Mempool Prioritization & Tx Receipts
+## Next Up: `v2.4.0` — Dynamic Fee Market, Mempool Prioritization & Tx Receipts
 
 - Priority-fee mempool ordering: transactions are ordered by fee within deterministic tie-breaking rules so every validator builds the same block.
 - Persistent transaction receipt and event index: `GET /txs/<hash>/receipt` returns execution status, emitted events, and the Merkle inclusion proof in one response.
@@ -38,7 +31,7 @@ Baseline at `v2.2.0`: 9 formal chain modules, AES-256-GCM sealed-key validator s
 - Federated multi-chain AI assurance registry verification, so a service's registry, attestation, and policy status anchored on one 0AI chain can be verified by another.
 - Acceptance: a proof exported from `0ai-mainnet-1` verifies offline on an independent verifier using only the trusted checkpoint and genesis hash.
 
-## Shipped History (`v1.0.0`–`v2.2.0`)
+## Shipped History (`v1.0.0`–`v2.3.0`)
 
 | Release | Highlights |
 | --- | --- |
@@ -56,3 +49,4 @@ Baseline at `v2.2.0`: 9 formal chain modules, AES-256-GCM sealed-key validator s
 | [`v2.0.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.0.0) | Deterministic secrets, config/genesis validation, modules and invariants, registry summary, external audit pipeline |
 | [`v2.1.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.1.0) | Live version/commit stamps, config and sealed-key node start, deterministic genesis init, Ed25519-signed audit bundles |
 | [`v2.2.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.2.0) | Sealed-key transaction signing across all CLI subcommands and one-command `0aid node join` |
+| [`v2.3.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.3.0) | Snapshot state-sync fast-join (`GET /snapshot/latest`, `0aid node join --sync-from`), dynamic P2P peer discovery & PEX (`GET /p2p/peers`, `0aid p2p peers`), and Explorer live SSE reconnect with block diff view |

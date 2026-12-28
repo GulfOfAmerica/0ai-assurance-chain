@@ -11,12 +11,20 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ErrHeightGap indicates a received block is ahead of localHeight+1 and requires catch-up sync.
 var ErrHeightGap = errors.New("block height gap detected")
 
-// PeerInfo advertises a node's identity, chain/genesis commitment, and current height during P2P handshakes.
+const (
+	// MaxDiscoveredPeers caps the number of dynamically discovered P2P peers retained in the peer book.
+	MaxDiscoveredPeers   = 64
+	PeerSourceConfigured = "configured"
+	PeerSourceDiscovered = "discovered"
+)
+
+// PeerInfo advertises a node's identity, chain/genesis commitment, current height, and peer-book metadata.
 type PeerInfo struct {
 	NodeID      string `json:"node_id"`
 	Address     string `json:"address"`
@@ -24,6 +32,18 @@ type PeerInfo struct {
 	ChainID     string `json:"chain_id"`
 	GenesisHash string `json:"genesis_hash"`
 	Height      uint64 `json:"height"`
+	Source      string `json:"source,omitempty"`
+	Connected   bool   `json:"connected"`
+	LastSeen    string `json:"last_seen,omitempty"`
+}
+
+// PeerBookSnapshot is returned by GET /p2p/peers and summarizes static vs dynamically discovered peers.
+type PeerBookSnapshot struct {
+	Self            string     `json:"self"`
+	ConnectedCount  int        `json:"connected_count"`
+	ConfiguredPeers []string   `json:"configured_peers"`
+	DiscoveredPeers []string   `json:"discovered_peers"`
+	Peers           []PeerInfo `json:"peers"`
 }
 
 // HandshakeResponse returns the remote peer's info plus its known peers for seed discovery.
@@ -78,16 +98,99 @@ func (n *Node) LocalPeerInfo() PeerInfo {
 	}
 }
 
+// SetConfiguredPeers registers static/configured peer URLs (excluding self) in the thread-safe peer book.
+func (n *Node) SetConfiguredPeers(peerURLs []string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.configuredPeers == nil {
+		n.configuredPeers = make(map[string]struct{})
+	}
+	for _, raw := range peerURLs {
+		u := normalizeURL(raw)
+		if u == "" || u == n.p2pURL {
+			continue
+		}
+		n.configuredPeers[u] = struct{}{}
+		if existing, ok := n.peers[u]; ok {
+			existing.Source = PeerSourceConfigured
+			n.peers[u] = existing
+		}
+	}
+}
+
+func (n *Node) discoveredPeerCountLocked() int {
+	count := 0
+	for u, p := range n.peers {
+		if _, isCfg := n.configuredPeers[u]; isCfg {
+			continue
+		}
+		if p.Source == "" || p.Source == PeerSourceDiscovered {
+			count++
+		}
+	}
+	return count
+}
+
 // Peers returns a sorted snapshot of all known peers.
 func (n *Node) Peers() []PeerInfo {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	out := make([]PeerInfo, 0, len(n.peers))
-	for _, p := range n.peers {
+	for u, p := range n.peers {
+		if _, isCfg := n.configuredPeers[u]; isCfg {
+			p.Source = PeerSourceConfigured
+		} else if p.Source == "" {
+			p.Source = PeerSourceDiscovered
+		}
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].P2PURL < out[j].P2PURL })
 	return out
+}
+
+// PeerBook returns a full structured snapshot of this node's peer book for GET /p2p/peers and PEX.
+func (n *Node) PeerBook() PeerBookSnapshot {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	configuredSet := make(map[string]struct{}, len(n.configuredPeers))
+	configured := make([]string, 0, len(n.configuredPeers))
+	for u := range n.configuredPeers {
+		if u == "" || u == n.p2pURL {
+			continue
+		}
+		configuredSet[u] = struct{}{}
+		configured = append(configured, u)
+	}
+	sort.Strings(configured)
+
+	discovered := make([]string, 0, len(n.peers))
+	peers := make([]PeerInfo, 0, len(n.peers))
+	connectedCount := 0
+	for u, p := range n.peers {
+		if u == "" || u == n.p2pURL {
+			continue
+		}
+		if _, isCfg := configuredSet[u]; isCfg {
+			p.Source = PeerSourceConfigured
+		} else {
+			p.Source = PeerSourceDiscovered
+			discovered = append(discovered, u)
+		}
+		if p.Connected {
+			connectedCount++
+		}
+		peers = append(peers, p)
+	}
+	sort.Strings(discovered)
+	sort.Slice(peers, func(i, j int) bool { return peers[i].P2PURL < peers[j].P2PURL })
+
+	return PeerBookSnapshot{
+		Self:            n.p2pURL,
+		ConnectedCount:  connectedCount,
+		ConfiguredPeers: configured,
+		DiscoveredPeers: discovered,
+		Peers:           peers,
+	}
 }
 
 // ConsensusSnapshot returns the current BFT consensus status.
@@ -125,13 +228,20 @@ func (n *Node) ConnectPeer(peerURL string) error {
 
 	var resp HandshakeResponse
 	if err := n.p2pPostJSON(cleanURL+"/p2p/handshake", local, &resp); err != nil {
+		n.mu.Lock()
+		if existing, ok := n.peers[cleanURL]; ok {
+			existing.Connected = false
+			n.peers[cleanURL] = existing
+		}
+		n.mu.Unlock()
 		return fmt.Errorf("handshake with %s: %w", cleanURL, err)
 	}
 	if err := n.validateAndRegisterPeer(resp.Peer, cleanURL); err != nil {
 		return err
 	}
 
-	// Register discovered peers from seed/peer response (best effort).
+	// Register discovered peers from seed/peer response (best effort, bounded by MaxDiscoveredPeers).
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	for _, discovered := range resp.Peers {
 		dURL := normalizeURL(discovered.P2PURL)
 		if dURL == "" || dURL == local.P2PURL || dURL == cleanURL {
@@ -140,13 +250,115 @@ func (n *Node) ConnectPeer(peerURL string) error {
 		if discovered.ChainID == local.ChainID && discovered.GenesisHash == local.GenesisHash {
 			n.mu.Lock()
 			if _, exists := n.peers[dURL]; !exists {
-				discovered.P2PURL = dURL
-				n.peers[dURL] = discovered
+				_, isCfg := n.configuredPeers[dURL]
+				if isCfg || n.discoveredPeerCountLocked() < MaxDiscoveredPeers {
+					discovered.P2PURL = dURL
+					if isCfg {
+						discovered.Source = PeerSourceConfigured
+					} else {
+						discovered.Source = PeerSourceDiscovered
+					}
+					discovered.Connected = false
+					discovered.LastSeen = now
+					n.peers[dURL] = discovered
+				}
 			}
 			n.mu.Unlock()
 		}
 	}
 	return nil
+}
+
+// ExchangePeers performs one lightweight Peer Exchange (PEX) round against known peers:
+// it queries GET /p2p/peers from each known peer, discovers new peer addresses (deduplicated,
+// never including self, capped at MaxDiscoveredPeers), and connects to them automatically.
+func (n *Node) ExchangePeers() int {
+	local := n.LocalPeerInfo()
+
+	n.mu.RLock()
+	targets := make([]string, 0, len(n.peers)+len(n.configuredPeers))
+	seenTarget := make(map[string]struct{}, len(n.peers)+len(n.configuredPeers))
+	for u := range n.configuredPeers {
+		if u != "" && u != local.P2PURL {
+			seenTarget[u] = struct{}{}
+			targets = append(targets, u)
+		}
+	}
+	for u := range n.peers {
+		if u == "" || u == local.P2PURL {
+			continue
+		}
+		if _, dup := seenTarget[u]; !dup {
+			seenTarget[u] = struct{}{}
+			targets = append(targets, u)
+		}
+	}
+	n.mu.RUnlock()
+
+	candidates := make([]string, 0)
+	seenCand := make(map[string]struct{})
+	addCandidate := func(raw string) {
+		u := normalizeURL(raw)
+		if u == "" || u == local.P2PURL {
+			return
+		}
+		if _, dup := seenCand[u]; dup {
+			return
+		}
+		seenCand[u] = struct{}{}
+		candidates = append(candidates, u)
+	}
+
+	// Include any already-known-but-unconnected peers first.
+	n.mu.RLock()
+	for u, p := range n.peers {
+		if !p.Connected {
+			addCandidate(u)
+		}
+	}
+	n.mu.RUnlock()
+
+	for _, target := range targets {
+		var book PeerBookSnapshot
+		if err := n.p2pGetJSON(target+"/p2p/peers", &book); err != nil {
+			continue
+		}
+		for _, p := range book.Peers {
+			if p.ChainID != "" && p.ChainID != local.ChainID {
+				continue
+			}
+			if p.GenesisHash != "" && p.GenesisHash != local.GenesisHash {
+				continue
+			}
+			addCandidate(p.P2PURL)
+		}
+		for _, u := range book.ConfiguredPeers {
+			addCandidate(u)
+		}
+		for _, u := range book.DiscoveredPeers {
+			addCandidate(u)
+		}
+	}
+
+	connectedNew := 0
+	for _, cand := range candidates {
+		n.mu.RLock()
+		existing, exists := n.peers[cand]
+		_, isCfg := n.configuredPeers[cand]
+		discCount := n.discoveredPeerCountLocked()
+		n.mu.RUnlock()
+
+		if exists && existing.Connected {
+			continue
+		}
+		if !exists && !isCfg && discCount >= MaxDiscoveredPeers {
+			continue
+		}
+		if err := n.ConnectPeer(cand); err == nil {
+			connectedNew++
+		}
+	}
+	return connectedNew
 }
 
 func (n *Node) validateAndRegisterPeer(remote PeerInfo, fallbackURL string) error {
@@ -165,9 +377,21 @@ func (n *Node) validateAndRegisterPeer(remote PeerInfo, fallbackURL string) erro
 		return nil
 	}
 	remote.P2PURL = pURL
+	remote.Connected = true
+	remote.LastSeen = time.Now().UTC().Format(time.RFC3339Nano)
+
 	n.mu.Lock()
+	defer n.mu.Unlock()
+	_, isCfg := n.configuredPeers[pURL]
+	if isCfg {
+		remote.Source = PeerSourceConfigured
+	} else {
+		remote.Source = PeerSourceDiscovered
+		if _, exists := n.peers[pURL]; !exists && n.discoveredPeerCountLocked() >= MaxDiscoveredPeers {
+			return nil
+		}
+	}
 	n.peers[pURL] = remote
-	n.mu.Unlock()
 	return nil
 }
 
@@ -289,6 +513,10 @@ func (n *Node) ApplyCommittedBlock(block Block) error {
 		return fmt.Errorf("block %d state_root mismatch: got %s, expected %s", block.Header.Height, block.Header.StateRoot, computedRoot)
 	}
 
+	prevStateRoot := ""
+	if len(n.blocks) > 0 {
+		prevStateRoot = n.blocks[len(n.blocks)-1].Header.StateRoot
+	}
 	nextState.Height = block.Header.Height
 	nextState.LastBlockHash = block.Hash
 	if err := n.store.AppendBlock(block, nextState); err != nil {
@@ -316,11 +544,13 @@ func (n *Node) ApplyCommittedBlock(block Block) error {
 	n.round = 0
 	n.mu.Unlock()
 	n.publishEvent(EventBlockCommitted, map[string]any{
-		"height":    block.Header.Height,
-		"hash":      block.Hash,
-		"tx_count":  len(block.Transactions),
-		"proposer":  block.Header.Proposer,
-		"timestamp": block.Header.Timestamp,
+		"height":          block.Header.Height,
+		"hash":            block.Hash,
+		"tx_count":        len(block.Transactions),
+		"proposer":        block.Header.Proposer,
+		"timestamp":       block.Header.Timestamp,
+		"prev_state_root": prevStateRoot,
+		"state_root":      block.Header.StateRoot,
 	})
 	n.emitCommittedBlockWebhooks(block)
 	n.mu.Lock()
@@ -454,7 +684,7 @@ func (n *Node) registerP2PRoutes(mux *http.ServeMux) {
 			writeRPCError(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
-		writeRPCJSON(w, http.StatusOK, map[string]any{"peers": n.Peers()})
+		writeRPCJSON(w, http.StatusOK, n.PeerBook())
 	})
 
 	mux.HandleFunc("/p2p/handshake", func(w http.ResponseWriter, r *http.Request) {

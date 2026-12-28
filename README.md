@@ -19,7 +19,7 @@
 - **Verifiable external audits:** BFT-anchored, optionally Ed25519 auditor-signed `ExternalAuditBundle` files (`GET /audit/bundle`, `0aid audit verify`).
 - **Zero-plaintext-key operations:** deterministic key derivation and AES-256-GCM sealed validator keys, unsealed only in memory.
 
-Current release: [`v2.2.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.2.0) (`fe04efd`). Upcoming work: [ROADMAP.md](ROADMAP.md).
+Current release: [`v2.3.0`](https://github.com/GulfOfAmerica/0ai-assurance-chain/releases/tag/v2.3.0). See [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md).
 
 ## Live Network: `0ai-mainnet-1`
 
@@ -54,11 +54,20 @@ export MAINNET_SEAL_PASS="<your-strong-passphrase>"
   --home ~/.0ai-mainnet \
   --profile mainnet \
   --peers http://<peer-host>:36656 \
+  --sync-from http://<peer-host>:36657 \
   --seal-passphrase-env MAINNET_SEAL_PASS
 
 0aid node start \
   --config ~/.0ai-mainnet/validator.json \
   --passphrase-env MAINNET_SEAL_PASS
+```
+
+Inspect discovered P2P peers or fetch the latest signed state snapshot from any live node:
+
+```bash
+0aid p2p peers --rpc http://127.0.0.1:36657
+curl -s http://127.0.0.1:36657/p2p/peers
+curl -s http://127.0.0.1:36657/snapshot/latest
 ```
 
 See [`networks/mainnet/README.md`](networks/mainnet/README.md) for checksums and details.
@@ -121,7 +130,7 @@ All `0aid tx` subcommands and the `0aid security` transaction subcommands accept
 
 ## Performance & Verification
 
-- **257** Go tests pass under `go test -race ./...`; **233** Python tests pass.
+- **263** Go tests pass under `go test -race ./...`; **233** Python tests pass.
 - **Zero third-party Go dependencies** (`go.mod` declares only the standard library); the Python package declares `dependencies = []`.
 - `0aid bench --txs 500 --block-size 50` measured **908.6 TPS** with a **19.8 ms** `VerifyChain` replay on an AMD Ryzen 7 9800X3D.
 - Five GitHub Actions workflows gate every change: `CI`, `Release`, `Coverage`, `Lint and Python matrix`, and `External Audit`.
@@ -135,7 +144,7 @@ PYTHONPATH=src python3 -m unittest discover -s tests
 
 ## Roadmap
 
-Planned enhancements for `v2.3.0` through `v3.0.0` (state sync and peer discovery, fee market and tx receipts, governance-scheduled upgrades, key rotation and external signers, cross-chain assurance proofs) are in [ROADMAP.md](ROADMAP.md).
+Planned enhancements for `v2.4.0` through `v3.0.0` (dynamic fee market and tx receipts, governance-scheduled upgrades, key rotation and external signers, cross-chain assurance proofs) are in [ROADMAP.md](ROADMAP.md).
 
 ## Repository Layout
 

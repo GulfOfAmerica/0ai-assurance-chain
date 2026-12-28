@@ -47,6 +47,44 @@ class _MockZeroAIDHandler(BaseHTTPRequestHandler):
             "/verify": {"valid": True, "blocks_verified": 6, "transactions_total": 5},
             "/snapshots": {"snapshots": [{"height": 5, "snapshot_hash": "snap5"}]},
             "/snapshot": {"height": 5, "snapshot_hash": "snap5", "chain_id": "0ai-assurance-1"},
+            "/snapshot/latest": {
+                "chain_id": "0ai-assurance-1",
+                "genesis_hash": "genhash0",
+                "height": 5,
+                "block_hash": "blk5",
+                "state_root": "root5",
+                "timestamp": "2026-12-27T00:00:00Z",
+                "snapshot": {"chain_id": "0ai-assurance-1", "height": 5, "state_root": "root5", "snapshot_hash": "snap5"},
+                "validator_set": [{"id": "val-1", "voting_power": 20}],
+            },
+            "/p2p/peers": {
+                "self": "http://127.0.0.1:26656",
+                "connected_count": 2,
+                "configured_peers": ["http://127.0.0.1:26666"],
+                "discovered_peers": ["http://127.0.0.1:26676"],
+                "peers": [
+                    {
+                        "node_id": "0ai1peer1",
+                        "address": "0ai1peer1",
+                        "p2p_url": "http://127.0.0.1:26666",
+                        "chain_id": "0ai-assurance-1",
+                        "height": 5,
+                        "source": "configured",
+                        "connected": True,
+                        "last_seen": "2026-12-27T00:00:00Z",
+                    },
+                    {
+                        "node_id": "0ai1peer2",
+                        "address": "0ai1peer2",
+                        "p2p_url": "http://127.0.0.1:26676",
+                        "chain_id": "0ai-assurance-1",
+                        "height": 5,
+                        "source": "discovered",
+                        "connected": True,
+                        "last_seen": "2026-12-27T00:00:00Z",
+                    },
+                ],
+            },
             "/indexer/txs": {"total": 1, "txs": [{"tx_hash": "tx1", "type": "transfer"}]},
             "/indexer/attestations": {"total": 1, "attestations": [{"id": "att-1", "status": "finalized"}]},
             "/indexer/proposals": {"total": 1, "proposals": [{"id": 1, "status": "passed"}]},
@@ -296,6 +334,25 @@ class ChainRPCTests(unittest.TestCase):
         self.assertIn("zeroai_chain_height 5", client.metrics())
         self.assertEqual(len(client.snapshots()["snapshots"]), 1)
         self.assertEqual(client.snapshot(5)["height"], 5)
+        latest = client.snapshot_latest()
+        self.assertEqual(latest["height"], 5)
+        self.assertEqual(latest["state_root"], "root5")
+        self.assertEqual(latest["snapshot"]["snapshot_hash"], "snap5")
+        peers = client.p2p_peers()
+        self.assertEqual(peers["connected_count"], 2)
+        self.assertEqual(peers["configured_peers"], ["http://127.0.0.1:26666"])
+        self.assertEqual(peers["discovered_peers"], ["http://127.0.0.1:26676"])
+        self.assertEqual(len(peers["peers"]), 2)
+
+        out_peers = io.StringIO()
+        with redirect_stdout(out_peers):
+            self.assertEqual(main(["--rpc", self.base_url, "p2p-peers"]), 0)
+        self.assertEqual(json.loads(out_peers.getvalue())["connected_count"], 2)
+
+        out_latest = io.StringIO()
+        with redirect_stdout(out_latest):
+            self.assertEqual(main(["--rpc", self.base_url, "snapshot-latest"]), 0)
+        self.assertEqual(json.loads(out_latest.getvalue())["state_root"], "root5")
         self.assertEqual(client.index_txs(tx_type="transfer")["total"], 1)
         self.assertEqual(client.index_attestations(status="finalized")["total"], 1)
         self.assertEqual(client.index_proposals(status="passed")["total"], 1)

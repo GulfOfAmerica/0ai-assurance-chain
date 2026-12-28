@@ -1090,6 +1090,7 @@ func runNodeJoin(args []string) error {
 	genesisPath := fs.String("genesis", "", "path to existing network genesis.json")
 	home := fs.String("home", "", "node data directory to initialize")
 	peersCSV := fs.String("peers", "", "comma-separated persistent peer P2P URLs")
+	syncFrom := fs.String("sync-from", "", "optional RPC URL to fast-sync verified state snapshot from (GET <rpc>/snapshot/latest)")
 	profileFlag := fs.String("profile", chain.ProfileMainnet, "validator config profile: dev, testnet, or mainnet")
 	moniker := fs.String("moniker", "node-1", "node key label/moniker")
 	rpcAddr := fs.String("rpc-addr", "127.0.0.1:26657", "HTTP JSON-RPC listen address")
@@ -1206,40 +1207,75 @@ func runNodeJoin(args []string) error {
 		}
 	}
 
-	state, err := chain.NewStateFromGenesis(genesis)
-	if err != nil {
-		return err
-	}
-	stateRoot, err := state.StateRoot()
-	if err != nil {
-		return err
-	}
-	genesisBlock := chain.Block{
-		Header: chain.BlockHeader{
-			Height:    0,
-			ChainID:   genesis.ChainID,
-			Timestamp: genesis.GenesisTime,
-			PrevHash:  chain.ZeroHash,
-			StateRoot: stateRoot,
-		},
-		Transactions: []chain.Transaction{},
-	}
-	if err := genesisBlock.Sign(kp); err != nil {
-		return fmt.Errorf("sign genesis block: %w", err)
-	}
+	var (
+		keyFile         string
+		genesisHashOut  string
+		syncedFrom      = strings.TrimSpace(*syncFrom)
+		syncedHeight    uint64
+		syncedStateRoot string
+		syncedBlockHash string
+	)
 
-	var keyFile string
-	if sealed {
-		_, _, keyFile, err = chain.InitStoreWithGenesisBlockSealed(cleanHome, genesis, genesisBlock, sealedFile)
+	if syncedFrom != "" {
+		bundle, err := chain.FetchLatestSnapshot(syncedFrom, nil)
 		if err != nil {
-			return err
+			return fmt.Errorf("state sync fast-join failed: %w", err)
 		}
+		if err := chain.VerifyLatestSnapshotBundle(bundle, genesis.ChainID, ""); err != nil {
+			return fmt.Errorf("state sync snapshot verification failed: %w", err)
+		}
+		if sealed {
+			_, keyFile, err = chain.RestoreSnapshotSealed(cleanHome, genesis, bundle.Snapshot, sealedFile)
+			if err != nil {
+				return fmt.Errorf("restore sealed snapshot: %w", err)
+			}
+		} else {
+			st, err := chain.RestoreSnapshot(cleanHome, genesis, bundle.Snapshot, kp)
+			if err != nil {
+				return fmt.Errorf("restore snapshot: %w", err)
+			}
+			keyFile = st.NodeKeyPath()
+		}
+		genesisHashOut = bundle.GenesisHash
+		syncedHeight = bundle.Height
+		syncedStateRoot = bundle.StateRoot
+		syncedBlockHash = bundle.BlockHash
 	} else {
-		st, _, err := chain.InitStoreWithGenesisBlock(cleanHome, genesis, genesisBlock, kp)
+		state, err := chain.NewStateFromGenesis(genesis)
 		if err != nil {
 			return err
 		}
-		keyFile = st.NodeKeyPath()
+		stateRoot, err := state.StateRoot()
+		if err != nil {
+			return err
+		}
+		genesisBlock := chain.Block{
+			Header: chain.BlockHeader{
+				Height:    0,
+				ChainID:   genesis.ChainID,
+				Timestamp: genesis.GenesisTime,
+				PrevHash:  chain.ZeroHash,
+				StateRoot: stateRoot,
+			},
+			Transactions: []chain.Transaction{},
+		}
+		if err := genesisBlock.Sign(kp); err != nil {
+			return fmt.Errorf("sign genesis block: %w", err)
+		}
+
+		if sealed {
+			_, _, keyFile, err = chain.InitStoreWithGenesisBlockSealed(cleanHome, genesis, genesisBlock, sealedFile)
+			if err != nil {
+				return err
+			}
+		} else {
+			st, _, err := chain.InitStoreWithGenesisBlock(cleanHome, genesis, genesisBlock, kp)
+			if err != nil {
+				return err
+			}
+			keyFile = st.NodeKeyPath()
+		}
+		genesisHashOut = genesisBlock.Hash
 	}
 
 	resolvedP2PListen := strings.TrimSpace(*p2pListen)
@@ -1295,10 +1331,10 @@ func runNodeJoin(args []string) error {
 		}
 	}
 
-	return printJSON(map[string]any{
+	out := map[string]any{
 		"joined":        true,
 		"chain_id":      genesis.ChainID,
-		"genesis_hash":  genesisBlock.Hash,
+		"genesis_hash":  genesisHashOut,
 		"home":          cleanHome,
 		"address":       kp.Address,
 		"pub_key":       kp.PubKeyHex(),
@@ -1307,5 +1343,12 @@ func runNodeJoin(args []string) error {
 		"config_file":   configFile,
 		"peers":         peers,
 		"start_command": startCommand,
-	})
+	}
+	if syncedFrom != "" {
+		out["synced_from"] = syncedFrom
+		out["synced_height"] = syncedHeight
+		out["synced_state_root"] = syncedStateRoot
+		out["synced_block_hash"] = syncedBlockHash
+	}
+	return printJSON(out)
 }

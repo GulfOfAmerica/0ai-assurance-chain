@@ -59,21 +59,22 @@ type ServeOptions struct {
 
 // Node runs the 0AI Assurance Network appchain engine, mempool, BFT block producer, P2P gossip, and HTTP RPC server.
 type Node struct {
-	mu          sync.RWMutex
-	store       *Store
-	state       *ChainState
-	blocks      []Block
-	baseHeight  uint64
-	genesisHash string
-	startedAt   time.Time
-	proposer    KeyPair
-	mempool     []Transaction
-	memSet      map[string]struct{}
-	txIndex     map[string]TxLocation
-	peers       map[string]PeerInfo
-	p2pURL      string
-	round       uint32
-	httpClient  *http.Client
+	mu              sync.RWMutex
+	store           *Store
+	state           *ChainState
+	blocks          []Block
+	baseHeight      uint64
+	genesisHash     string
+	startedAt       time.Time
+	proposer        KeyPair
+	mempool         []Transaction
+	memSet          map[string]struct{}
+	txIndex         map[string]TxLocation
+	peers           map[string]PeerInfo
+	configuredPeers map[string]struct{}
+	p2pURL          string
+	round           uint32
+	httpClient      *http.Client
 
 	secMu    sync.Mutex
 	security NodeConfig
@@ -106,19 +107,20 @@ func OpenNodeWithKey(home string, key *KeyPair) (*Node, error) {
 		}
 	}
 	node := &Node{
-		store:       store,
-		state:       state,
-		blocks:      blocks,
-		baseHeight:  blocks[0].Header.Height,
-		genesisHash: store.LoadGenesisHash(blocks),
-		startedAt:   time.Now().UTC(),
-		proposer:    proposer,
-		mempool:     make([]Transaction, 0),
-		memSet:      make(map[string]struct{}),
-		txIndex:     txIndex,
-		peers:       make(map[string]PeerInfo),
-		httpClient:  &http.Client{Timeout: 3 * time.Second},
-		events:      NewEventHub(),
+		store:           store,
+		state:           state,
+		blocks:          blocks,
+		baseHeight:      blocks[0].Header.Height,
+		genesisHash:     store.LoadGenesisHash(blocks),
+		startedAt:       time.Now().UTC(),
+		proposer:        proposer,
+		mempool:         make([]Transaction, 0),
+		memSet:          make(map[string]struct{}),
+		txIndex:         txIndex,
+		peers:           make(map[string]PeerInfo),
+		configuredPeers: make(map[string]struct{}),
+		httpClient:      &http.Client{Timeout: 3 * time.Second},
+		events:          NewEventHub(),
 	}
 	if targets, found, err := loadHomeWebhooks(store.Home); err != nil {
 		return nil, err
@@ -520,6 +522,19 @@ func (n *Node) HTTPHandler() http.Handler {
 			"signer":        snap.SignerAddress,
 			"path":          path,
 		})
+	})
+
+	mux.HandleFunc("/snapshot/latest", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeRPCError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		bundle, err := n.LatestSnapshotBundle()
+		if err != nil {
+			writeRPCError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeRPCJSON(w, http.StatusOK, bundle)
 	})
 
 	mux.HandleFunc("/snapshot", func(w http.ResponseWriter, r *http.Request) {
@@ -1082,12 +1097,14 @@ func (n *Node) ServeWithOptions(ctx context.Context, opts ServeOptions) error {
 		opts.OnListen(rpcLn.Addr(), pAddr)
 	}
 
-	// Connect to configured seeds and peers asynchronously, then catch up.
+	// Connect to configured seeds and peers asynchronously, run PEX peer exchange, then catch up.
 	allBootstrap := append(append([]string{}, opts.Seeds...), opts.Peers...)
+	n.SetConfiguredPeers(allBootstrap)
 	connectAll := func() {
 		for _, peerURL := range allBootstrap {
 			_ = n.ConnectPeer(peerURL)
 		}
+		n.ExchangePeers()
 		_, _ = n.SyncFromPeers()
 	}
 	if len(allBootstrap) > 0 {
@@ -1130,6 +1147,9 @@ func (n *Node) ServeWithOptions(ctx context.Context, opts ServeOptions) error {
 		case <-syncTicker.C:
 			if len(allBootstrap) > 0 {
 				connectAll()
+			} else if len(n.Peers()) > 0 {
+				n.ExchangePeers()
+				_, _ = n.SyncFromPeers()
 			}
 		}
 	}

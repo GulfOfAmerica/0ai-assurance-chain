@@ -345,6 +345,20 @@ const explorerHTML = `<!DOCTYPE html>
   </nav>
 
   <section id="tab-blocks" class="tab-panel active">
+    <div class="card" id="p2p-sync-card">
+      <div class="card-head">
+        <h2 class="card-title">P2P Peers &amp; Sync (/p2p/peers)</h2>
+        <span id="p2p-sync-badge" class="badge badge-blue">Connected: 0</span>
+      </div>
+      <div id="p2p-sync-kv" class="kv-grid"></div>
+    </div>
+    <div class="card" id="live-block-diff-card">
+      <div class="card-head">
+        <h2 class="card-title">Live Block Diff</h2>
+        <span id="block-diff-badge" class="badge">Awaiting blocks</span>
+      </div>
+      <div class="table-wrap"><table id="tbl-block-diff"></table></div>
+    </div>
     <div class="card">
       <div class="card-head">
         <h2 class="card-title">Recent Blocks</h2>
@@ -525,6 +539,7 @@ const explorerHTML = `<!DOCTYPE html>
   "use strict";
 
   var state = {
+    blockDiffs: [],
     autoRefresh: true,
     timer: null,
     fullStateRoot: "",
@@ -839,15 +854,56 @@ const explorerHTML = `<!DOCTYPE html>
       }), "No equivocation evidence recorded");
 
       var peers = peersResp.peers || [];
-      renderTable("tbl-peers", ["Node ID", "Address", "P2P URL", "Height", "Chain ID"], peers.map(function(p) {
+      var configuredPeers = peersResp.configured_peers || [];
+      var discoveredPeers = peersResp.discovered_peers || [];
+      var connectedCount = typeof peersResp.connected_count === "number" ? peersResp.connected_count : peers.filter(function(p) { return p.connected; }).length;
+      var p2pBadge = document.getElementById("p2p-sync-badge");
+      if (p2pBadge) {
+        p2pBadge.textContent = "Connected: " + fmtNum(connectedCount);
+        p2pBadge.className = "badge " + (connectedCount > 0 ? "badge-green" : "badge-blue");
+      }
+      renderKV("p2p-sync-kv", [
+        ["Self P2P", peersResp.self || st.p2p_url || "-"],
+        ["Connected Peers", fmtNum(connectedCount)],
+        ["Configured Peers", configuredPeers.length > 0 ? (configuredPeers.length + " (" + configuredPeers.join(", ") + ")") : "0"],
+        ["Discovered Peers (PEX)", discoveredPeers.length > 0 ? (discoveredPeers.length + " (" + discoveredPeers.join(", ") + ")") : "0"]
+      ]);
+      renderTable("tbl-peers", ["P2P URL", "Source", "Status", "Height", "Last Seen", "Node ID"], peers.map(function(p) {
+        var srcLabel = p.source || "discovered";
+        var srcVariant = srcLabel === "configured" ? "blue" : "green";
         return [
-          { mono: true, text: shortHash(p.node_id, 16), title: p.node_id },
-          { mono: true, text: shortHash(p.address, 16), title: p.address },
           { mono: true, text: p.p2p_url || "-" },
+          makeBadge(srcLabel, srcVariant),
+          makeBadge(p.connected ? "connected" : "disconnected", p.connected ? "green" : "amber"),
           fmtNum(p.height),
-          p.chain_id || "-"
+          { mono: true, text: p.last_seen || "-" },
+          { mono: true, text: shortHash(p.node_id, 16), title: p.node_id }
         ];
       }), "No connected P2P peers");
+
+      // Seed Live Block Diff table from recent blocks when SSE has not pushed newer diffs yet
+      var recentBlocks = (blocksResp.blocks || []).slice().sort(function(a, b) {
+        return Number((a.header && a.header.height) || 0) - Number((b.header && b.header.height) || 0);
+      });
+      if (recentBlocks.length > 0) {
+        var seededDiffs = [];
+        for (var bi = recentBlocks.length - 1; bi >= 0 && seededDiffs.length < 10; bi--) {
+          var curB = recentBlocks[bi];
+          var prevB = bi > 0 ? recentBlocks[bi - 1] : null;
+          var curH = Number((curB.header && curB.header.height) || 0);
+          var prevH = prevB ? Number((prevB.header && prevB.header.height) || 0) : Math.max(0, curH - 1);
+          seededDiffs.push({
+            height: curH,
+            delta: curH - prevH,
+            tx_count: Array.isArray(curB.transactions) ? curB.transactions.length : 0,
+            prev_state_root: prevB && prevB.header ? (prevB.header.state_root || "-") : "-",
+            state_root: curB.header ? (curB.header.state_root || "-") : "-",
+            timestamp: curB.header ? (curB.header.timestamp || "-") : "-"
+          });
+        }
+        state.blockDiffs = seededDiffs;
+        renderBlockDiffs();
+      }
 
       // Governance & Signers
       renderKV("signers-kv", [
@@ -1266,12 +1322,60 @@ const explorerHTML = `<!DOCTYPE html>
     badge.className = "badge" + (variant ? " badge-" + variant : "");
   }
 
+  function renderBlockDiffs() {
+    var badge = document.getElementById("block-diff-badge");
+    if (badge) {
+      if (state.blockDiffs.length > 0) {
+        badge.textContent = "Tip #" + fmtNum(state.blockDiffs[0].height);
+        badge.className = "badge badge-green";
+      } else {
+        badge.textContent = "Awaiting blocks";
+        badge.className = "badge";
+      }
+    }
+    renderTable("tbl-block-diff", ["Height", "Delta", "Txs", "State Root Transition", "Timestamp"], state.blockDiffs.map(function(d) {
+      var transition = shortHash(d.prev_state_root || "-", 12) + " -> " + shortHash(d.state_root || "-", 12);
+      return [
+        fmtNum(d.height),
+        makeBadge("+" + fmtNum(d.delta), "blue"),
+        fmtNum(d.tx_count),
+        { mono: true, text: transition, title: (d.prev_state_root || "-") + " -> " + (d.state_root || "-") },
+        { mono: true, text: d.timestamp || "-" }
+      ];
+    }), "No block transitions observed yet");
+  }
+
+  function recordLiveBlockDiff(evData) {
+    if (!evData || typeof evData !== "object") return;
+    var h = Number(evData.height || 0);
+    var prevH = state.blockDiffs.length > 0 ? Number(state.blockDiffs[0].height || 0) : Math.max(0, h - 1);
+    var delta = h > prevH ? (h - prevH) : 1;
+    var prevRoot = evData.prev_state_root || (state.blockDiffs.length > 0 ? state.blockDiffs[0].state_root : "-");
+    var nextDiff = {
+      height: h,
+      delta: delta,
+      tx_count: Number(evData.tx_count || 0),
+      prev_state_root: prevRoot,
+      state_root: evData.state_root || "-",
+      timestamp: evData.timestamp || new Date().toISOString()
+    };
+    state.blockDiffs = [nextDiff].concat(state.blockDiffs.filter(function(item) { return item.height !== h; })).slice(0, 10);
+    renderBlockDiffs();
+  }
+
   function connectLiveStream() {
     if (typeof EventSource === "undefined") {
-      setSSEBadge("SSE: unavailable", "");
+      setSSEBadge("Offline", "red");
       return;
     }
     var pending = null;
+    var source = null;
+    var reconnectTimer = null;
+    var attempt = 0;
+    var maxBackoffMs = 15000;
+    var baseBackoffMs = 1000;
+    var maxOfflineAttempts = 10;
+
     function scheduleRefresh() {
       if (pending) return;
       pending = setTimeout(function() {
@@ -1279,16 +1383,57 @@ const explorerHTML = `<!DOCTYPE html>
         refreshAll();
       }, 150);
     }
-    try {
-      var source = new EventSource("/events");
-      source.addEventListener("connected", function() { setSSEBadge("Live SSE", "green"); });
-      source.addEventListener("block_committed", scheduleRefresh);
-      source.addEventListener("tx_accepted", scheduleRefresh);
-      source.onopen = function() { setSSEBadge("Live SSE", "green"); };
-      source.onerror = function() { setSSEBadge("SSE: reconnecting", "amber"); };
-    } catch (err) {
-      setSSEBadge("SSE: unavailable", "");
+
+    function scheduleReconnect() {
+      if (reconnectTimer) return;
+      attempt += 1;
+      if (attempt > maxOfflineAttempts) {
+        setSSEBadge("Offline", "red");
+        return;
+      }
+      var delayMs = Math.min(maxBackoffMs, baseBackoffMs * Math.pow(2, attempt - 1));
+      setSSEBadge("Reconnecting (attempt " + attempt + ")...", "amber");
+      reconnectTimer = setTimeout(function() {
+        reconnectTimer = null;
+        openStream();
+      }, delayMs);
     }
+
+    function openStream() {
+      if (source) {
+        try { source.close(); } catch (_) {}
+        source = null;
+      }
+      try {
+        source = new EventSource("/events");
+        source.addEventListener("connected", function() {
+          attempt = 0;
+          setSSEBadge("Live", "green");
+        });
+        source.addEventListener("block_committed", function(ev) {
+          try {
+            recordLiveBlockDiff(JSON.parse(ev.data));
+          } catch (_) {}
+          scheduleRefresh();
+        });
+        source.addEventListener("tx_accepted", scheduleRefresh);
+        source.onopen = function() {
+          attempt = 0;
+          setSSEBadge("Live", "green");
+        };
+        source.onerror = function() {
+          if (source) {
+            try { source.close(); } catch (_) {}
+            source = null;
+          }
+          scheduleReconnect();
+        };
+      } catch (err) {
+        setSSEBadge("Offline", "red");
+      }
+    }
+
+    openStream();
   }
 
   function makeProofButton(hash) {

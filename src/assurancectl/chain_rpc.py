@@ -106,6 +106,14 @@ class ChainRPCClient:
     def snapshot(self, height: int | None = None) -> dict[str, Any]:
         return self._get("/snapshot", {"height": str(height)} if height is not None else None)
 
+    def snapshot_latest(self) -> dict[str, Any]:
+        """Fetch the self-contained latest state snapshot bundle (GET /snapshot/latest)."""
+        return self._get("/snapshot/latest")
+
+    def p2p_peers(self) -> dict[str, Any]:
+        """Fetch the node's P2P peer book (GET /p2p/peers)."""
+        return self._get("/p2p/peers")
+
     def index_txs(
         self,
         address: str | None = None,
@@ -325,6 +333,8 @@ def main(argv: list[str] | None = None) -> int:
             "metrics",
             "snapshots",
             "snapshot",
+            "snapshot-latest",
+            "p2p-peers",
             "index-txs",
             "index-attestations",
             "index-proposals",
@@ -342,6 +352,10 @@ def main(argv: list[str] | None = None) -> int:
             out = client.releases(args.service_id)
         elif args.command == "snapshot":
             out = client.snapshot(args.height)
+        elif args.command == "snapshot-latest":
+            out = client.snapshot_latest()
+        elif args.command == "p2p-peers":
+            out = client.p2p_peers()
         elif args.command == "index-txs":
             out = client.index_txs(address=args.address, tx_type=args.tx_type)
         elif args.command == "index-attestations":
