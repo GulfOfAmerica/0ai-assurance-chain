@@ -20,3 +20,22 @@ sha256sum -c SHA256SUMS.txt
 0aid audit verify --file audit-bundle-genesis.json \
   --expected-auditor 0ai11558d63a3c55f62f8ef77653a643b736f635c2d8
 ```
+
+## Join `0ai-mainnet-1`
+
+Initialize a new mainnet node with an AES-256-GCM sealed key (zero plaintext `node_key.json` on disk) and start it from the generated `v2.0` `validator.json`:
+
+```bash
+export MAINNET_SEAL_PASS="<your-strong-passphrase>"
+
+0aid node join \
+  --genesis networks/mainnet/genesis.json \
+  --home ~/.0ai-mainnet \
+  --profile mainnet \
+  --peers http://<peer-host>:36656 \
+  --seal-passphrase-env MAINNET_SEAL_PASS
+
+0aid node start \
+  --config ~/.0ai-mainnet/validator.json \
+  --passphrase-env MAINNET_SEAL_PASS
+```

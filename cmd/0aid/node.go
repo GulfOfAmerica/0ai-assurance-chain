@@ -83,7 +83,7 @@ func runKeys(args []string) error {
 
 func runNode(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: 0aid node <init|start|status|verify|snapshot|sync-snapshot> [flags]")
+		return errors.New("usage: 0aid node <init|join|start|status|verify|snapshot|sync-snapshot> [flags]")
 	}
 	switch args[0] {
 	case "init":
@@ -130,6 +130,9 @@ func runNode(args []string) error {
 			"state_root":      genBlock.Header.StateRoot,
 			"initial_balance": *initialBalance,
 		})
+
+	case "join":
+		return runNodeJoin(args[1:])
 
 	case "start":
 		resolved, err := resolveNodeStartOptions(args[1:])
@@ -257,7 +260,7 @@ func runNode(args []string) error {
 		})
 
 	default:
-		return errors.New("usage: 0aid node <init|start|status|verify|snapshot|sync-snapshot> [flags]")
+		return errors.New("usage: 0aid node <init|join|start|status|verify|snapshot|sync-snapshot> [flags]")
 	}
 }
 
@@ -268,6 +271,9 @@ func runTx(args []string) error {
 	sub := args[0]
 	fs := flag.NewFlagSet("tx "+sub, flag.ContinueOnError)
 	keyPath := fs.String("key", "", "sender Ed25519 key file path")
+	sealedKeyPath := fs.String("sealed-key", "", "sender AES-256-GCM sealed Ed25519 key file path (unsealed in memory)")
+	passEnv := fs.String("passphrase-env", "", "environment variable holding --sealed-key decryption passphrase")
+	passFile := fs.String("passphrase-file", "", "file path holding --sealed-key decryption passphrase")
 	chainID := fs.String("chain-id", "", "chain ID (auto-detected when --rpc is set)")
 	nonceFlag := fs.Int64("nonce", -1, "sender account nonce (-1 auto-fetches from --rpc)")
 	fee := fs.Uint64("fee", 0, "transaction fee in base denom")
@@ -436,12 +442,9 @@ func runTx(args []string) error {
 	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*keyPath) == "" {
-		return fmt.Errorf("tx %s requires --key", sub)
-	}
-	kp, err := chain.LoadKeyFile(*keyPath)
+	kp, err := loadSigningKeyPair(*keyPath, *sealedKeyPath, *passEnv, *passFile)
 	if err != nil {
-		return err
+		return fmt.Errorf("tx %s: %w", sub, err)
 	}
 
 	resolvedChainID := strings.TrimSpace(*chainID)
@@ -1055,4 +1058,254 @@ func openNodeForStart(resolved resolvedNodeStart) (*chain.Node, error) {
 		return chain.OpenNodeWithKey(resolved.Home, &kp)
 	}
 	return chain.OpenNode(resolved.Home)
+}
+
+// loadSigningKeyPair loads an Ed25519 signing key from either a plaintext --key file
+// or an AES-256-GCM --sealed-key file (unsealed strictly in memory via --passphrase-env or --passphrase-file).
+func loadSigningKeyPair(keyPath, sealedKeyPath, passEnv, passFile string) (chain.KeyPair, error) {
+	plain := strings.TrimSpace(keyPath)
+	sealed := strings.TrimSpace(sealedKeyPath)
+	if plain != "" && sealed != "" {
+		return chain.KeyPair{}, errors.New("specify only one of --key or --sealed-key, not both")
+	}
+	if plain == "" && sealed == "" {
+		return chain.KeyPair{}, errors.New("requires --key or --sealed-key")
+	}
+	if plain != "" {
+		return chain.LoadKeyFile(plain)
+	}
+	passphrase, err := chain.ReadSecretFromEnvOrFile(passEnv, passFile, "tx signing key passphrase")
+	if err != nil {
+		return chain.KeyPair{}, err
+	}
+	sf, err := chain.LoadSealedKeyFile(sealed)
+	if err != nil {
+		return chain.KeyPair{}, err
+	}
+	return chain.UnsealKeyPair(sf, passphrase)
+}
+
+func runNodeJoin(args []string) error {
+	fs := flag.NewFlagSet("node join", flag.ContinueOnError)
+	genesisPath := fs.String("genesis", "", "path to existing network genesis.json")
+	home := fs.String("home", "", "node data directory to initialize")
+	peersCSV := fs.String("peers", "", "comma-separated persistent peer P2P URLs")
+	profileFlag := fs.String("profile", chain.ProfileMainnet, "validator config profile: dev, testnet, or mainnet")
+	moniker := fs.String("moniker", "node-1", "node key label/moniker")
+	rpcAddr := fs.String("rpc-addr", "127.0.0.1:26657", "HTTP JSON-RPC listen address")
+	p2pListen := fs.String("p2p-listen", "127.0.0.1:26656", "P2P listen address")
+	p2pURL := fs.String("p2p-url", "", "advertised P2P URL (defaults to http://<p2p-listen>)")
+	metricsListen := fs.String("metrics-listen", "127.0.0.1:26660", "Prometheus /metrics listen address")
+	blockTime := fs.String("block-time", "", "optional block_time duration override (e.g. 3s)")
+	seedEnv := fs.String("seed-env", "", "optional environment variable holding deterministic master seed")
+	seedFile := fs.String("seed-file", "", "optional file path holding deterministic master seed")
+	derivePath := fs.String("derive-path", "", "optional deterministic key derivation path (defaults to m/0ai/<chain_id>/node/1 when seed is set)")
+	sealedKeyPath := fs.String("sealed-key", "", "optional existing AES-256-GCM sealed key file")
+	passEnv := fs.String("passphrase-env", "", "environment variable holding --sealed-key decryption passphrase")
+	passFile := fs.String("passphrase-file", "", "file path holding --sealed-key decryption passphrase")
+	sealPassEnv := fs.String("seal-passphrase-env", "", "environment variable holding passphrase to seal generated/derived node key")
+	sealPassFile := fs.String("seal-passphrase-file", "", "file path holding passphrase to seal generated/derived node key")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	cleanGenesis := filepath.Clean(strings.TrimSpace(*genesisPath))
+	if strings.TrimSpace(*genesisPath) == "" {
+		return errors.New("node join requires --genesis <genesis.json>")
+	}
+	cleanHome := filepath.Clean(strings.TrimSpace(*home))
+	if strings.TrimSpace(*home) == "" {
+		return errors.New("node join requires --home <dir>")
+	}
+
+	profile := strings.ToLower(strings.TrimSpace(*profileFlag))
+	templateCfg, err := chain.DefaultValidatorValidatorNodeConfig(profile)
+	if err != nil {
+		return err
+	}
+
+	if err := chain.ValidateGenesisFile(cleanGenesis); err != nil {
+		return fmt.Errorf("invalid genesis file: %w", err)
+	}
+	var genesis chain.GenesisConfig
+	if err := readJSONFile(cleanGenesis, &genesis); err != nil {
+		return err
+	}
+
+	hasSeed := strings.TrimSpace(*seedEnv) != "" || strings.TrimSpace(*seedFile) != ""
+	hasExistingSealed := strings.TrimSpace(*sealedKeyPath) != ""
+	hasSealPass := strings.TrimSpace(*sealPassEnv) != "" || strings.TrimSpace(*sealPassFile) != ""
+
+	var (
+		kp         chain.KeyPair
+		sealed     bool
+		sealedFile chain.SealedKeyFile
+	)
+
+	if hasExistingSealed {
+		if hasSeed {
+			return errors.New("node join: specify only one of --sealed-key or --seed-env/--seed-file")
+		}
+		sf, err := chain.LoadSealedKeyFile(*sealedKeyPath)
+		if err != nil {
+			return err
+		}
+		pEnv := strings.TrimSpace(*passEnv)
+		pFile := strings.TrimSpace(*passFile)
+		if pEnv == "" && pFile == "" {
+			pEnv = strings.TrimSpace(*sealPassEnv)
+			pFile = strings.TrimSpace(*sealPassFile)
+		}
+		passphrase, err := chain.ReadSecretFromEnvOrFile(pEnv, pFile, "node join sealed key passphrase")
+		if err != nil {
+			return err
+		}
+		kp, err = chain.UnsealKeyPair(sf, passphrase)
+		if err != nil {
+			return err
+		}
+		sealed = true
+		sealedFile = sf
+	} else {
+		var sealPass []byte
+		if hasSealPass {
+			sealPass, err = chain.ReadSecretFromEnvOrFile(*sealPassEnv, *sealPassFile, "node join seal passphrase")
+			if err != nil {
+				return err
+			}
+		}
+		if profile == chain.ProfileMainnet && len(sealPass) == 0 {
+			return errors.New("node join with --profile mainnet requires --seal-passphrase-env or --seal-passphrase-file (or --sealed-key)")
+		}
+		if hasSeed {
+			seed, err := chain.ReadSecretFromEnvOrFile(*seedEnv, *seedFile, "node join master seed")
+			if err != nil {
+				return err
+			}
+			dPath := strings.TrimSpace(*derivePath)
+			if dPath == "" {
+				dPath = fmt.Sprintf("m/0ai/%s/node/1", genesis.ChainID)
+			}
+			kp, err = chain.DeriveDeterministicKeyPair(seed, dPath, strings.TrimSpace(*moniker))
+			if err != nil {
+				return err
+			}
+		} else {
+			kp, err = chain.GenerateKeyPair(strings.TrimSpace(*moniker))
+			if err != nil {
+				return err
+			}
+		}
+		if len(sealPass) > 0 {
+			sf, err := chain.SealKeyPair(kp, sealPass)
+			if err != nil {
+				return err
+			}
+			sealed = true
+			sealedFile = sf
+		}
+	}
+
+	state, err := chain.NewStateFromGenesis(genesis)
+	if err != nil {
+		return err
+	}
+	stateRoot, err := state.StateRoot()
+	if err != nil {
+		return err
+	}
+	genesisBlock := chain.Block{
+		Header: chain.BlockHeader{
+			Height:    0,
+			ChainID:   genesis.ChainID,
+			Timestamp: genesis.GenesisTime,
+			PrevHash:  chain.ZeroHash,
+			StateRoot: stateRoot,
+		},
+		Transactions: []chain.Transaction{},
+	}
+	if err := genesisBlock.Sign(kp); err != nil {
+		return fmt.Errorf("sign genesis block: %w", err)
+	}
+
+	var keyFile string
+	if sealed {
+		_, _, keyFile, err = chain.InitStoreWithGenesisBlockSealed(cleanHome, genesis, genesisBlock, sealedFile)
+		if err != nil {
+			return err
+		}
+	} else {
+		st, _, err := chain.InitStoreWithGenesisBlock(cleanHome, genesis, genesisBlock, kp)
+		if err != nil {
+			return err
+		}
+		keyFile = st.NodeKeyPath()
+	}
+
+	resolvedP2PListen := strings.TrimSpace(*p2pListen)
+	resolvedP2PURL := strings.TrimSpace(*p2pURL)
+	if resolvedP2PURL == "" {
+		resolvedP2PURL = "http://" + resolvedP2PListen
+	}
+	peers := splitCSV(*peersCSV)
+	if peers == nil {
+		peers = []string{}
+	}
+
+	nodeCfg := templateCfg
+	nodeCfg.ChainID = genesis.ChainID
+	nodeCfg.Home = cleanHome
+	nodeCfg.RPCAddr = strings.TrimSpace(*rpcAddr)
+	nodeCfg.P2PListen = resolvedP2PListen
+	nodeCfg.P2PURL = resolvedP2PURL
+	nodeCfg.MetricsListen = strings.TrimSpace(*metricsListen)
+	nodeCfg.Peers = peers
+	if strings.TrimSpace(*blockTime) != "" {
+		nodeCfg.BlockTime = strings.TrimSpace(*blockTime)
+	}
+	if sealed {
+		nodeCfg.SealedKeyPath = "node_key.sealed.json"
+		nodeCfg.SealedKeyFile = "node_key.sealed.json"
+	} else {
+		nodeCfg.SealedKeyPath = ""
+		nodeCfg.SealedKeyFile = ""
+	}
+
+	if err := chain.ValidateValidatorValidatorNodeConfig(nodeCfg); err != nil {
+		return fmt.Errorf("invalid joined node config: %w", err)
+	}
+	configFile := filepath.Join(cleanHome, "validator.json")
+	if err := chain.SaveValidatorValidatorNodeConfig(configFile, nodeCfg); err != nil {
+		return err
+	}
+
+	startCommand := fmt.Sprintf("0aid node start --config %s", configFile)
+	if sealed {
+		switch {
+		case strings.TrimSpace(*sealPassEnv) != "":
+			startCommand = fmt.Sprintf("0aid node start --config %s --passphrase-env %s", configFile, strings.TrimSpace(*sealPassEnv))
+		case strings.TrimSpace(*passEnv) != "":
+			startCommand = fmt.Sprintf("0aid node start --config %s --passphrase-env %s", configFile, strings.TrimSpace(*passEnv))
+		case strings.TrimSpace(*sealPassFile) != "":
+			startCommand = fmt.Sprintf("0aid node start --config %s --passphrase-file %s", configFile, strings.TrimSpace(*sealPassFile))
+		case strings.TrimSpace(*passFile) != "":
+			startCommand = fmt.Sprintf("0aid node start --config %s --passphrase-file %s", configFile, strings.TrimSpace(*passFile))
+		default:
+			startCommand = fmt.Sprintf("0aid node start --config %s --passphrase-env <ENV_VAR>", configFile)
+		}
+	}
+
+	return printJSON(map[string]any{
+		"joined":        true,
+		"chain_id":      genesis.ChainID,
+		"genesis_hash":  genesisBlock.Hash,
+		"home":          cleanHome,
+		"address":       kp.Address,
+		"pub_key":       kp.PubKeyHex(),
+		"sealed":        sealed,
+		"key_file":      keyFile,
+		"config_file":   configFile,
+		"peers":         peers,
+		"start_command": startCommand,
+	})
 }

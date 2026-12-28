@@ -194,6 +194,9 @@ func runSecurityTx(sub string, args []string) error {
 	fs := flag.NewFlagSet("security "+sub, flag.ContinueOnError)
 	rpc := fs.String("rpc", "", "node RPC base URL to submit tx")
 	keyPath := fs.String("key", "", "sender Ed25519 key file path")
+	sealedKeyPath := fs.String("sealed-key", "", "sender AES-256-GCM sealed Ed25519 key file path (unsealed in memory)")
+	passEnv := fs.String("passphrase-env", "", "environment variable holding --sealed-key decryption passphrase")
+	passFile := fs.String("passphrase-file", "", "file path holding --sealed-key decryption passphrase")
 	chainID := fs.String("chain-id", "", "chain ID (auto-detected from --rpc)")
 	nonceFlag := fs.Int64("nonce", -1, "sender account nonce (-1 auto-fetches from --rpc)")
 	fee := fs.Uint64("fee", 0, "transaction fee in base denom")
@@ -222,12 +225,9 @@ func runSecurityTx(sub string, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*keyPath) == "" {
-		return fmt.Errorf("security %s requires --key", sub)
-	}
-	kp, err := chain.LoadKeyFile(*keyPath)
+	kp, err := loadSigningKeyPair(*keyPath, *sealedKeyPath, *passEnv, *passFile)
 	if err != nil {
-		return err
+		return fmt.Errorf("security %s: %w", sub, err)
 	}
 
 	var resolvedNonce uint64
