@@ -1,0 +1,256 @@
+{
+  "schema_version": "2.0",
+  "generated_at": "2026-12-28T02:46:34Z",
+  "chain_id": "0ai-mainnet-1",
+  "height": 0,
+  "checkpoint": {
+    "chain_id": "0ai-mainnet-1",
+    "height": 0,
+    "block_hash": "8d1a95d9703a67f7b9f9ac9508088ebd461935538d0134dd8ff4f5d2e7ab2a92",
+    "state_root": "8348d7a321ea9c8493c79dafe0447bdbd06781425791d315ab20c0a3c7058a33",
+    "tx_root": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "timestamp": "2026-12-28T02:46:30Z",
+    "signer_epoch": 0,
+    "validator_set_hash": "6820123d8d82ca94dda63fdd4f8f02633e90fc1f07c47d14324156422d872219",
+    "node_signer": "0ai11558d63a3c55f62f8ef77653a643b736f635c2d8",
+    "node_pub_key": "e0025ded69639f37f33e0df3ee3f84b8e64b60d7a98dde6473ee6398c88ffb90",
+    "node_signature": "7556dbc84fd412c884cbf2b057d59b89b62e5593b3e2b59cfc15e2ed5cb42a96c4023b2be3d193351adfbb37f98e8a9b49a92c7c7fff4f26a0e44be2fba96604",
+    "checkpoint_hash": "dbaab7222e70e2f8334ecaf94f49de46b882d54e0f9f20c4ee5a4362ff64935f"
+  },
+  "validators": [
+    {
+      "id": "val-1",
+      "moniker": "validator-1",
+      "address": "0ai11558d63a3c55f62f8ef77653a643b736f635c2d8",
+      "pub_key": "e0025ded69639f37f33e0df3ee3f84b8e64b60d7a98dde6473ee6398c88ffb90",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    },
+    {
+      "id": "val-2",
+      "moniker": "validator-2",
+      "address": "0ai13bf5846007a6802d3c135bbc41150c1d56739d7f",
+      "pub_key": "14176530919d1fd36efac61528ae12f914a4129e3541ca46f4a59edad30e7bc9",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    },
+    {
+      "id": "val-3",
+      "moniker": "validator-3",
+      "address": "0ai148f24b7177805d0fba87ceb4bcd07996e36dc2f6",
+      "pub_key": "09ae8b96f5247f45591b6012ed2cb839e6b101073e1a4c1367f16e97e0176efb",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    },
+    {
+      "id": "val-4",
+      "moniker": "validator-4",
+      "address": "0ai15e6dd22cf5f766ff55d52c3e2d3ffb2efcbb6f2e",
+      "pub_key": "64c5ffc6fbd007a32d82521cc7a5c8fc6e43fdc63cc8ae3b9e4b82607642c45f",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    },
+    {
+      "id": "val-5",
+      "moniker": "validator-5",
+      "address": "0ai15cdeffac6728bbfb2e3012fe1bb093e8cccd66ac",
+      "pub_key": "6fc8100261f04f423fde7c98b1e1a2679a18c389e5b2fda9e74850f4e55682fb",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    },
+    {
+      "id": "val-6",
+      "moniker": "validator-6",
+      "address": "0ai145795c2f1dddc10324f3225071f1188c0a125838",
+      "pub_key": "f14c4d667e3902705bb406641195fdcbf84e827786411c4c94f677291f7c88f9",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    },
+    {
+      "id": "val-7",
+      "moniker": "validator-7",
+      "address": "0ai14034f91718e3b293a9619f9b059e6cfc0e80bc12",
+      "pub_key": "48de1a10e0d7f7aa90d4f5bfdc22565cbb9c055e7d93fba97e6f528a5b3acbc6",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    }
+  ],
+  "invariants": {
+    "healthy": true,
+    "checked_at_height": 0,
+    "checks": [
+      {
+        "module": "bank",
+        "name": "valid_account_addresses",
+        "passed": true
+      },
+      {
+        "module": "staking",
+        "name": "delegation_and_unbonding_integrity",
+        "passed": true
+      },
+      {
+        "module": "multisig",
+        "name": "vault_thresholds_and_proposals",
+        "passed": true
+      },
+      {
+        "module": "governance",
+        "name": "proposal_status_and_metadata",
+        "passed": true
+      },
+      {
+        "module": "security",
+        "name": "finding_severity_and_digests",
+        "passed": true
+      },
+      {
+        "module": "policy",
+        "name": "policy_definitions_complete",
+        "passed": true
+      }
+    ]
+  },
+  "modules": [
+    {
+      "name": "bank",
+      "version": "2.0",
+      "tx_types": [
+        "transfer"
+      ],
+      "state_counts": {
+        "accounts": 8,
+        "treasury_spends": 0
+      },
+      "description": "Native token balances, nonces, reputation, and treasury transfers"
+    },
+    {
+      "name": "staking",
+      "version": "2.0",
+      "tx_types": [
+        "validator_update",
+        "delegate",
+        "undelegate",
+        "claim_rewards"
+      ],
+      "state_counts": {
+        "delegations": 0,
+        "staking_rewards": 0,
+        "unbonding_entries": 0,
+        "validators": 7
+      },
+      "description": "Validator set management, staking delegations, unbonding queue, and fee rewards"
+    },
+    {
+      "name": "governance",
+      "version": "2.0",
+      "tx_types": [
+        "gov_propose",
+        "gov_vote",
+        "gov_tally"
+      ],
+      "state_counts": {
+        "active_signers": 0,
+        "proposals": 0,
+        "signer_rotations": 0
+      },
+      "description": "Bicameral on-chain governance proposals, voting, tallying, and signer rotations"
+    },
+    {
+      "name": "registry",
+      "version": "2.0",
+      "tx_types": [
+        "register_service",
+        "propose_release",
+        "activate_release",
+        "retire_service"
+      ],
+      "state_counts": {
+        "releases": 0,
+        "services": 0
+      },
+      "description": "Governed AI service registry and assurance-gated release lifecycle"
+    },
+    {
+      "name": "attestation",
+      "version": "2.0",
+      "tx_types": [
+        "attestation_submit",
+        "appeal_attestation",
+        "finalize_attestation",
+        "resolve_appeal"
+      ],
+      "state_counts": {
+        "attestations": 0
+      },
+      "description": "Bonded auditor assurance attestations, appeal windows, and finalization"
+    },
+    {
+      "name": "security",
+      "version": "2.0",
+      "tx_types": [
+        "register_scope",
+        "submit_finding",
+        "update_finding_status"
+      ],
+      "state_counts": {
+        "findings": 0,
+        "scopes": 0
+      },
+      "description": "Authorized vulnerability research scopes and coordinated disclosure findings"
+    },
+    {
+      "name": "multisig",
+      "version": "2.0",
+      "tx_types": [
+        "multisig_create",
+        "multisig_propose",
+        "multisig_approve"
+      ],
+      "state_counts": {
+        "accounts": 0,
+        "proposals": 0
+      },
+      "description": "On-chain M-of-N threshold multisig vaults and atomic spend execution"
+    },
+    {
+      "name": "policy",
+      "version": "2.0",
+      "tx_types": [
+        "policy_set"
+      ],
+      "state_counts": {
+        "policies": 0
+      },
+      "description": "Deterministic on-chain assurance compliance policies and service evaluation"
+    },
+    {
+      "name": "slashing",
+      "version": "2.0",
+      "tx_types": [
+        "submit_evidence",
+        "unjail_validator"
+      ],
+      "state_counts": {
+        "evidence": 0,
+        "jailed_validators": 0
+      },
+      "description": "Equivocation evidence verification, validator slashing, and unjailing"
+    }
+  ],
+  "policies": [],
+  "registry_summary": [],
+  "security_scopes": [],
+  "security_findings": [],
+  "bundle_hash": "37ce9446d07736860a187a353a1487f020e46d1ca1259528fe333e13acf0bb3f",
+  "auditor_address": "0ai11558d63a3c55f62f8ef77653a643b736f635c2d8",
+  "auditor_pub_key": "e0025ded69639f37f33e0df3ee3f84b8e64b60d7a98dde6473ee6398c88ffb90",
+  "auditor_signature": "d8b32b539cc16715b98a3927cc8bc2c261a22615e55b881afbc6c49db4102a469710942f000eaef6b21caca322c133d3b09a265a89cf3acf39d8abe10d5f6205"
+}

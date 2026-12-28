@@ -1,0 +1,108 @@
+{
+  "chain_id": "0ai-mainnet-1",
+  "genesis_time": "2026-12-28T02:46:30Z",
+  "base_denom": "u0aig",
+  "display_denom": "0AIG",
+  "proposal_bond": 10000000,
+  "min_self_bond": 500000000,
+  "min_auditor_bond": 25000000,
+  "accounts": [
+    {
+      "address": "0ai10000000000000000000000000000000000000001",
+      "balance": 100000000000
+    },
+    {
+      "address": "0ai11558d63a3c55f62f8ef77653a643b736f635c2d8",
+      "balance": 10000000000
+    },
+    {
+      "address": "0ai13bf5846007a6802d3c135bbc41150c1d56739d7f",
+      "balance": 10000000000
+    },
+    {
+      "address": "0ai148f24b7177805d0fba87ceb4bcd07996e36dc2f6",
+      "balance": 10000000000
+    },
+    {
+      "address": "0ai15e6dd22cf5f766ff55d52c3e2d3ffb2efcbb6f2e",
+      "balance": 10000000000
+    },
+    {
+      "address": "0ai15cdeffac6728bbfb2e3012fe1bb093e8cccd66ac",
+      "balance": 10000000000
+    },
+    {
+      "address": "0ai145795c2f1dddc10324f3225071f1188c0a125838",
+      "balance": 10000000000
+    },
+    {
+      "address": "0ai14034f91718e3b293a9619f9b059e6cfc0e80bc12",
+      "balance": 10000000000
+    }
+  ],
+  "validators": [
+    {
+      "id": "val-1",
+      "moniker": "validator-1",
+      "address": "0ai11558d63a3c55f62f8ef77653a643b736f635c2d8",
+      "pub_key": "e0025ded69639f37f33e0df3ee3f84b8e64b60d7a98dde6473ee6398c88ffb90",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    },
+    {
+      "id": "val-2",
+      "moniker": "validator-2",
+      "address": "0ai13bf5846007a6802d3c135bbc41150c1d56739d7f",
+      "pub_key": "14176530919d1fd36efac61528ae12f914a4129e3541ca46f4a59edad30e7bc9",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    },
+    {
+      "id": "val-3",
+      "moniker": "validator-3",
+      "address": "0ai148f24b7177805d0fba87ceb4bcd07996e36dc2f6",
+      "pub_key": "09ae8b96f5247f45591b6012ed2cb839e6b101073e1a4c1367f16e97e0176efb",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    },
+    {
+      "id": "val-4",
+      "moniker": "validator-4",
+      "address": "0ai15e6dd22cf5f766ff55d52c3e2d3ffb2efcbb6f2e",
+      "pub_key": "64c5ffc6fbd007a32d82521cc7a5c8fc6e43fdc63cc8ae3b9e4b82607642c45f",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    },
+    {
+      "id": "val-5",
+      "moniker": "validator-5",
+      "address": "0ai15cdeffac6728bbfb2e3012fe1bb093e8cccd66ac",
+      "pub_key": "6fc8100261f04f423fde7c98b1e1a2679a18c389e5b2fda9e74850f4e55682fb",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    },
+    {
+      "id": "val-6",
+      "moniker": "validator-6",
+      "address": "0ai145795c2f1dddc10324f3225071f1188c0a125838",
+      "pub_key": "f14c4d667e3902705bb406641195fdcbf84e827786411c4c94f677291f7c88f9",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    },
+    {
+      "id": "val-7",
+      "moniker": "validator-7",
+      "address": "0ai14034f91718e3b293a9619f9b059e6cfc0e80bc12",
+      "pub_key": "48de1a10e0d7f7aa90d4f5bfdc22565cbb9c055e7d93fba97e6f528a5b3acbc6",
+      "voting_power": 10,
+      "self_bond": 500000000,
+      "active": true
+    }
+  ]
+}
